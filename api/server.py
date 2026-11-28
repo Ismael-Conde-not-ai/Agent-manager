@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from agents.agent import AIagent
@@ -14,6 +15,7 @@ from integrations.argument_validator import (
 from integrations.config_loader import MCPConfigLoader
 from core.exceptions import AgentError, PlanningError, ValidationError
 from core.logger import configure_logging, get_log_file, logger
+from api.security import get_allowed_hosts, require_api_key
 application = create_application()
 manager = application.manager
 orchestrator = application.orchestrator
@@ -48,6 +50,12 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=get_allowed_hosts(),
+)
+
+PROTECTED = [Depends(require_api_key)]
 
 
 def _error_status(error: AgentError) -> int:
@@ -100,7 +108,7 @@ def read_root():
 def get_status():
     return {"status":"Agent system ready"}
 
-@app.post("/agent/create")
+@app.post("/agent/create", dependencies=PROTECTED)
 def create_agent():
 
     global agent
@@ -124,7 +132,7 @@ def create_agent():
 
     return {"message":"Agent created from config"}
 
-@app.post("/agent/step")
+@app.post("/agent/step", dependencies=PROTECTED)
 async def run_agent_step():
 
     if not agent:
@@ -138,7 +146,7 @@ async def run_agent_step():
         "plan_remaining":agent.plan
     }
 
-@app.get("/agent/status")
+@app.get("/agent/status", dependencies=PROTECTED)
 def agent_status():
 
     if not agent:
@@ -160,7 +168,7 @@ def system_health():
         "agent_loaded": agent is not None
     }
 
-@app.get("/system/metrics")
+@app.get("/system/metrics", dependencies=PROTECTED)
 def system_metrics ():
     '''Observability of agent metrics'''
     if not agent:
@@ -177,7 +185,7 @@ def system_metrics ():
         "remaining_plan_steps": len(agent.plan) if agent.plan else 0
     }
 
-@app.get("/system/logs")
+@app.get("/system/logs", dependencies=PROTECTED)
 def get_logs():
     '''Returns last 20 log entries, if not return error log'''
     try:
@@ -192,7 +200,7 @@ def get_logs():
             detail="Log file not found",
         ) from None
 
-@app.post("/research")
+@app.post("/research", dependencies=PROTECTED)
 def research(query: str):
     '''Research agent performs research on a given query'''
     result = research_agent.research(query)
@@ -203,7 +211,7 @@ def research(query: str):
         "result": result
     }
 
-@app.post("/plan")
+@app.post("/plan", dependencies=PROTECTED)
 def create_plan(goal: str):
     '''Planner agent creates a plan based on a given goal'''
     plan_text = planner_agent.create_plan(goal)
@@ -224,7 +232,7 @@ def create_plan(goal: str):
         )
     }
 
-@app.post("/workflow/full")
+@app.post("/workflow/full", dependencies=PROTECTED)
 async def full_workflow(goal: str):
     '''Conducts research, creates a plan, and executes it.'''
     if not agent:
@@ -246,14 +254,14 @@ async def full_workflow(goal: str):
         )
     return result.to_legacy_dict()
 
-@app.get("/agents")
+@app.get("/agents", dependencies=PROTECTED)
 def list_agents():
     '''Returns a list of all agents managed by the system'''
     return{
         "agents":manager.list_agents()
     }
 
-@app.get("/orchestrator/status")
+@app.get("/orchestrator/status", dependencies=PROTECTED)
 def orchestrator_status():
     '''Returns the status of the orchestrator and its agents'''
     return{
@@ -261,7 +269,7 @@ def orchestrator_status():
         "agents":manager.list_agents()
     }
 
-@app.get("/knowledge/search")
+@app.get("/knowledge/search", dependencies=PROTECTED)
 def knowledge_search(query: str):
     '''Searches the knowledge base for relevant information based on a query'''
     if not agent:
@@ -277,7 +285,7 @@ def knowledge_search(query: str):
 # MCP ENDPOINTS
 # ==========================================
 
-@app.get("/mcp/servers")
+@app.get("/mcp/servers", dependencies=PROTECTED)
 async def list_mcp_servers():
     """Returns all currently connected MCP servers."""
 
@@ -289,7 +297,7 @@ async def list_mcp_servers():
     }
 
 
-@app.get("/mcp/tools")
+@app.get("/mcp/tools", dependencies=PROTECTED)
 def list_mcp_tools():
     """Returns all dynamically registered MCP tools."""
 
@@ -313,7 +321,7 @@ def list_mcp_tools():
     }
 
 
-@app.post("/mcp/tools/{tool_name}")
+@app.post("/mcp/tools/{tool_name}", dependencies=PROTECTED)
 async def execute_mcp_tool(
     tool_name: str,
     arguments: dict[str, Any]

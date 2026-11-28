@@ -1,8 +1,7 @@
-import log_isolation  # noqa: F401  (must run before the app starts)
+from api_test_support import make_client  # noqa: I001  (must run before the app starts)
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from fastapi.testclient import TestClient
 
 from agents.agent import AIagent
 from core.composition import create_application
@@ -122,7 +121,7 @@ class TestApiSurfaceIntegration(unittest.TestCase):
         )
         self.connect.start()
         self.close.start()
-        self.client = TestClient(server.app)
+        self.client = make_client(server.app)
 
     def tearDown(self):
         self.client.close()

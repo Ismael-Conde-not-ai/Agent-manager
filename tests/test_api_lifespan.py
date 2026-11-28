@@ -1,9 +1,8 @@
-import log_isolation  # noqa: F401  (must run before the app starts)
+from api_test_support import make_client  # noqa: I001  (must run before the app starts)
 
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from fastapi.testclient import TestClient
 
 from api.server import app, manager
 from integrations.config_loader import MCPConfigLoader
@@ -22,7 +21,7 @@ class TestAPILifespan(unittest.TestCase):
             new_callable=AsyncMock,
         ) as mock_close:
 
-            with TestClient(app) as client:
+            with make_client(app) as client:
                 response = client.get("/")
 
                 self.assertEqual(response.status_code, 200)
@@ -49,7 +48,7 @@ class TestAPILifespan(unittest.TestCase):
             new_callable=AsyncMock,
         ) as mock_close:
 
-            with TestClient(app) as client:
+            with make_client(app) as client:
                 response = client.get("/")
 
                 self.assertEqual(response.status_code, 200)
@@ -73,7 +72,7 @@ class TestAPILifespan(unittest.TestCase):
                 RuntimeError,
                 "MCP connection failed",
             ):
-                with TestClient(app):
+                with make_client(app):
                     pass
 
             mock_connect.assert_awaited_once()

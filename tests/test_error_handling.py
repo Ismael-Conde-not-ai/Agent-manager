@@ -1,8 +1,7 @@
-import log_isolation  # noqa: F401  (must run before the app starts)
+from api_test_support import make_client  # noqa: I001  (must run before the app starts)
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from fastapi.testclient import TestClient
 from pydantic import ValidationError as PydanticValidationError
 
 from agents.evaluator_agent import EvaluatorAgent
@@ -190,7 +189,7 @@ class TestApiErrors(unittest.TestCase):
             "api.server.manager.mcp_manager.close_all",
             new_callable=AsyncMock,
         ):
-            with TestClient(app) as client:
+            with make_client(app) as client:
                 response = client.post(
                     "/research",
                     params={"query": "question"},

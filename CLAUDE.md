@@ -14,6 +14,7 @@ Windows dev environment with a `.venv`.
 pip install -r requirements.txt
 
 # Run the API (VS Code launch config "Debug FastAPI" does the same on port 8000)
+# Needs AGENT_API_KEY in .env; clients send it as the X-API-Key header
 uvicorn api.server:app --reload
 
 # Full test suite (unittest; pytest also works as a runner)
@@ -45,6 +46,8 @@ Test notes:
 The planner's prompt pulls in past experiences through `memory/memory_context_builder.py`, so plans learn from previous runs.
 
 **Typed contracts** (`core/contracts.py`). These are Pydantic models with `extra="forbid"`: `Plan`/`PlanStep`, `ToolResult` (`source: "local" | "mcp"`), `ExecutionResult`, `EvaluationResult`, `WorkflowResult` and `ErrorInfo`. They deliberately support legacy dict-style access (`__getitem__`, `.get`, `from_legacy`, `to_legacy_dict`, `Plan == list`), so older callers, API routes and tests keep working. Keep that compatibility unless removing it is an explicit decision.
+
+**API access control** (`api/security.py`). Every route except `/`, `/status` and `/system/health` carries `dependencies=PROTECTED`, which requires the `X-API-Key` header to match `AGENT_API_KEY`. If no key is configured, protected routes fail closed with 503. `TrustedHostMiddleware` only accepts Host headers listed in `AGENT_ALLOWED_HOSTS` (default `localhost,127.0.0.1`). New routes must be protected; `tests/test_api_security.py` fails for any unprotected route. API tests build clients with `make_client(app)` from `tests/api_test_support.py`.
 
 **Errors** (`core/exceptions.py`). `AgentError` subclasses carry `code`, an `ErrorCategory`, `retryable` and `details`, and convert with `.to_error_info()`. The Orchestrator turns `AgentError`s into a failed `WorkflowResult`, and wraps unexpected exceptions as `InternalAgentError`/`PlanningError`. The API's exception handler maps categories to HTTP codes: validation/planning → 422, execution/tool/mcp/evaluation/research → 502, internal → 500 with a generic message.
 

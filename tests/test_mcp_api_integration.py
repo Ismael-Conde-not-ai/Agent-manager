@@ -1,10 +1,9 @@
-import log_isolation  # noqa: F401  (must run before the app starts)
+from api_test_support import make_client  # noqa: I001  (must run before the app starts)
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from fastapi.testclient import TestClient
 
 from api.server import app, manager
 from integrations.argument_validator import (
@@ -31,7 +30,7 @@ class TestMCPAPIIntegration(unittest.TestCase):
             "api.server.MCPConfigLoader.load_enabled_servers",
             return_value=test_servers,
         ):
-            with TestClient(app) as client:
+            with make_client(app) as client:
 
                 # 1. Verificar que el servidor MCP se conectó.
                 response = client.get("/mcp/servers")
@@ -107,7 +106,7 @@ class TestMCPAPIIntegration(unittest.TestCase):
             new_callable=AsyncMock,
             side_effect=MCPArgumentValidationError("Missing required argument: b")
         ):
-            with TestClient(app) as client:
+            with make_client(app) as client:
                 response = client.post(
                     "/mcp/tools/local_test_server.add_numbers",
                     json={"a": 10}
@@ -124,7 +123,7 @@ class TestMCPAPIIntegration(unittest.TestCase):
             "get_tool",
             return_value=None
         ):
-            with TestClient(app) as client:
+            with make_client(app) as client:
                 response = client.post(
                     "/mcp/tools/unknown_tool",
                     json={"a": 10, "b": 20}
@@ -146,7 +145,7 @@ class TestMCPAPIIntegration(unittest.TestCase):
             new_callable=AsyncMock,
             side_effect=MCPToolExecutionError("MCP server unavailable")
         ):
-            with TestClient(app) as client:
+            with make_client(app) as client:
                 response = client.post(
                     "/mcp/tools/local_test_server.add_numbers",
                     json={"a": 10, "b": 20}
@@ -168,7 +167,7 @@ class TestMCPAPIIntegration(unittest.TestCase):
             new_callable=AsyncMock,
             side_effect=RuntimeError("Unexpected internal error")
         ):
-            with TestClient(app) as client:
+            with make_client(app) as client:
                 response = client.post(
                     "/mcp/tools/local_test_server.add_numbers",
                     json={"a": 10, "b": 20}
@@ -186,7 +185,7 @@ class TestMCPAPIIntegration(unittest.TestCase):
             "get_tool",
             return_value={"type": "local"}
         ):
-            with TestClient(app) as client:
+            with make_client(app) as client:
                 response = client.post(
                     "/mcp/tools/local_tool",
                     json={}
