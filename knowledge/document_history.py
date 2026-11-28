@@ -1,5 +1,7 @@
 import json
 import os
+
+from core.storage import atomic_write_json, project_path
 from datetime import datetime
 
 
@@ -7,8 +9,8 @@ class DocumentHistory:
     """
     A class to manage the history of document versions.
     """
-    def __init__(self, path="data/document_history.json"):
-        self.path = path
+    def __init__(self, path=None):
+        self.path = path if path is not None else project_path("data", "document_history.json")
         self.history = {}
 
         self.load()
@@ -25,19 +27,8 @@ class DocumentHistory:
             self.history = {}
 
     def save(self):
-        """Saves the current history to the specified JSON file."""
-        directory = os.path.dirname(self.path)
-
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-
-        with open(self.path, "w", encoding="utf-8") as file:
-            json.dump(
-                self.history,
-                file,
-                indent=4,
-                ensure_ascii=False
-            )
+        """Atomically save to the JSON file."""
+        atomic_write_json(self.path, self.history)
 
     def add_version(self, source, file_hash, chunk_count):
         """Adds a new version entry for a document source."""

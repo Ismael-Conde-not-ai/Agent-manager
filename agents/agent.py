@@ -5,6 +5,7 @@ from pathlib import Path
 from api.api_client import geminiAI, ollamaAI
 from core.contracts import Plan
 from core.logger import logger
+from core.storage import atomic_write_json, project_path
 from knowledge.knowledge_base import KnowledgeBase
 from memory.memory_context_builder import MemoryContextBuilder
 from memory.memory_manager import MemoryManager
@@ -293,7 +294,7 @@ class AIagent:
         """
         Loads long term memory from memory.json to memory attribute.
         """
-        memory_path = Path(__file__).resolve().parent.parent / "data" / "memory.json"
+        memory_path = Path(project_path("data", "memory.json"))
         try:
             with memory_path.open("r", encoding="utf-8") as file:
                 data = json.load(file)
@@ -307,10 +308,11 @@ class AIagent:
         Saves the long term memory[] attribute to a memory.json.
         Only long term memory is saved, short term memory is not saved.
         """
-        with open("data/memory.json","w") as file:
-            json.dump({
-                "long_term": self.long_term_memory,
-            },file,indent=2)
+        atomic_write_json(
+            project_path("data", "memory.json"),
+            {"long_term": self.long_term_memory},
+            indent=2,
+        )
 
     def get_relevant_context(self):
         """

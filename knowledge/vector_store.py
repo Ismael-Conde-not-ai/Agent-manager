@@ -1,5 +1,7 @@
 import chromadb
 
+from core.storage import project_path
+
 
 class VectorStore:
     
@@ -7,7 +9,9 @@ class VectorStore:
     A vector store for managing documents and their embeddings.
     """
 
-    def __init__(self, path = "data/vector_db", collection_name="agent_knowledge"):
+    def __init__(self, path=None, collection_name="agent_knowledge"):
+        if path is None:
+            path = project_path("data", "vector_db")
         self.client = chromadb.PersistentClient(path=path)
         self.collection = self.client.get_or_create_collection(name=collection_name)
 

@@ -1,18 +1,21 @@
 import json
 import os
 
+from core.logger import logger
+from core.storage import atomic_write_json, project_path, quarantine_file
+
 
 class PersistentMemory:
     """
     A class that represents a persistent memory storage system.
     """
-    def __init__(self, path="data/memory.json"):
+    def __init__(self, path=None):
         """
         Initializes the PersistentMemory instance with a specified file path.
         Args:
             path (str): The file path where the memory will be stored.
         """
-        self.path = path
+        self.path = path if path is not None else project_path("data", "memory.json")
         self.memories = {}
 
         self.load()
@@ -32,20 +35,20 @@ class PersistentMemory:
             if not isinstance(data, dict):
                 raise TypeError("Memory file must contain JSON object")
             self.memories = data
-        except (json.JSONDecodeError, TypeError) as error:
-            raise ValueError(f"Invalid memory file: {self.path}") from error
+        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+            # Keep the unreadable file for inspection and start empty, so a
+            # damaged file cannot stop the application from starting.
+            moved_to = quarantine_file(self.path)
+            logger.warning(
+                "[MEMORY] Invalid memory file moved to %s", moved_to
+            )
+            self.memories = {}
 
     def save(self):
         """
         Saves the current memory to the specified file path.
         """
-        directory = os.path.dirname(self.path)
-
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-
-        with open(self.path, "w", encoding="utf-8") as file:
-            json.dump(self.memories, file, indent=4, ensure_ascii=False)
+        atomic_write_json(self.path, self.memories)
 
     def remember(self, key, value):
         """

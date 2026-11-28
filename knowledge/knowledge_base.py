@@ -7,6 +7,7 @@ from knowledge.document_loader import DocumentLoader
 from knowledge.document_registry import DocumentRegistry
 from knowledge.document_sync import DocumentSync
 from knowledge.vector_store import VectorStore
+from core.storage import project_path
 
 
 class KnowledgeBase:
@@ -16,10 +17,14 @@ class KnowledgeBase:
     store for efficient retrieval.
     '''
     
-    def __init__(self, folder = "knowledge/documents"):
-        self.folder = folder
+    def __init__(self, folder=None):
+        self.folder = (
+            folder
+            if folder is not None
+            else project_path("knowledge", "documents")
+        )
         self.context_builder = ContextBuilder()
-        self.document_loader = DocumentLoader(folder)
+        self.document_loader = DocumentLoader(self.folder)
         self.registry = DocumentRegistry()
         self.document_sync = DocumentSync(self)
         self.vector_store = VectorStore()

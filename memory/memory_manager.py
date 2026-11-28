@@ -1,6 +1,7 @@
 from memory.experience_memory import ExperienceMemory
 from memory.persistent_memory import PersistentMemory
 from memory.working_memory import WorkingMemory
+from core.storage import project_path
 
 
 class MemoryManager:
@@ -12,12 +13,16 @@ class MemoryManager:
         self.persistent =  (
             persistent
             if persistent is not None
-            else PersistentMemory(path="data/agent_persistent_memory.json")
+            else PersistentMemory(
+                path=project_path("data", "agent_persistent_memory.json")
+            )
         )
         self.experience = (
             experience
             if experience is not None
-            else ExperienceMemory(path="data/agent_experience_memory.json")
+            else ExperienceMemory(
+                path=project_path("data", "agent_experience_memory.json")
+            )
         )      
 
     def remember(self, content):

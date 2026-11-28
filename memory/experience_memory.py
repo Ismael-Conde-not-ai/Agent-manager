@@ -4,13 +4,26 @@ import os
 import re
 from uuid import uuid4
 
+from core.logger import logger
+from core.storage import atomic_write_json, project_path, quarantine_file
+
+# Oldest experiences are dropped beyond this many entries.
+DEFAULT_MAX_EXPERIENCES = 1000
+
 
 class ExperienceMemory:
     """
     A class that represents an experience memory storage system.
     """
-    def __init__(self, path="data/experience_memory.json"):
-        self.path = path
+    def __init__(self, path=None, max_experiences=DEFAULT_MAX_EXPERIENCES):
+        self.path = (
+            path
+            if path is not None
+            else project_path("data", "experience_memory.json")
+        )
+        if max_experiences < 1:
+            raise ValueError("max_experiences must be positive")
+        self.max_experiences = max_experiences
         self.experiences = []
 
         self.load()
@@ -36,20 +49,19 @@ class ExperienceMemory:
             if not isinstance(data, list):
                 raise TypeError("Experience memory file must contain a JSON list")
             self.experiences = data
-        except (json.JSONDecodeError, TypeError) as error:
-            raise ValueError(f"Invalid experience memory file: {self.path}") from error
+        except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
+            # Keep the unreadable file for inspection and start empty.
+            moved_to = quarantine_file(self.path)
+            logger.warning(
+                "[MEMORY] Invalid experience file moved to %s", moved_to
+            )
+            self.experiences = []
 
     def save(self):
         """
         Saves the current experiences to the specified file path.
         """
-        directory = os.path.dirname(self.path)
-
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-
-        with open(self.path, "w", encoding="utf-8") as file:
-            json.dump(self.experiences, file, indent=4, ensure_ascii=False)
+        atomic_write_json(self.path, self.experiences)
 
     def record(self, experience):
         """
@@ -63,6 +75,8 @@ class ExperienceMemory:
         entry["id"] = str(uuid4())
         entry["created_at"] = datetime.datetime.now(datetime.UTC).isoformat()
         self.experiences.append(entry)
+        if len(self.experiences) > self.max_experiences:
+            del self.experiences[: len(self.experiences) - self.max_experiences]
         self.save()
         return entry
     

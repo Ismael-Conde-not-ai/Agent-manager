@@ -1,10 +1,16 @@
 import hashlib
 import os
 
+from core.storage import project_path
+
 
 class DocumentLoader:
-    def __init__(self, folder = "knowledge/documents"):
-        self.folder = folder
+    def __init__(self, folder=None):
+        self.folder = (
+            folder
+            if folder is not None
+            else project_path("knowledge", "documents")
+        )
 
     def load_documents(self):
         '''

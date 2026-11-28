@@ -67,7 +67,9 @@ MCP trust policy: `config/mcp_servers.json` is empty by default. The test server
 
 **Knowledge / RAG** (`knowledge/`). `KnowledgeBase` chunks and indexes `knowledge/documents/*` into a persistent Chroma store at `data/vector_db`, which is gitignored. Registry, history, events and sync files under `data/` track document hashes, which `check_consistency` and `repair_*` use.
 
-**Memory** (`memory/`). `MemoryManager` combines working memory, `PersistentMemory` (`data/memory.json`) and `ExperienceMemory` (past runs and lessons, with relevance-based retrieval).
+**Memory** (`memory/`). `MemoryManager` combines working memory, `PersistentMemory` (`data/agent_persistent_memory.json`) and `ExperienceMemory` (`data/agent_experience_memory.json`: past runs and lessons, with relevance-based retrieval, capped at 1,000 entries with the oldest dropped).
+
+**Persistence** (`core/storage.py`). JSON state files are written with `atomic_write_json`, which writes a temp file and then calls `os.replace`. A memory file that can't be read is renamed to `<name>.corrupt-<timestamp>` and the store starts empty, so a damaged file never stops startup. Default paths are built with `project_path(...)` from the project root, never from the working directory.
 
 **LLM providers** (`api/api_client.py`). The agents use `geminiAI` (google-genai, `GEMINI_API_KEY`). `ollamaAI`/`ollamaEmbed` exist, and the legacy `AIagent` can use them.
 

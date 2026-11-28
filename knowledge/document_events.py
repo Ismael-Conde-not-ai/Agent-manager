@@ -1,5 +1,7 @@
 import json
 import os
+
+from core.storage import atomic_write_json, project_path
 from datetime import datetime
 
 
@@ -7,10 +9,10 @@ class DocumentEvents:
 
     def __init__(
         self,
-        path="data/knowledge_events.json"
+        path=None
     ):
 
-        self.path = path
+        self.path = path if path is not None else project_path("data", "knowledge_events.json")
         self.events = []
 
         self.load()
@@ -38,30 +40,8 @@ class DocumentEvents:
             self.events = []
 
     def save(self):
-
-        directory = os.path.dirname(
-            self.path
-        )
-
-        if directory:
-
-            os.makedirs(
-                directory,
-                exist_ok=True
-            )
-
-        with open(
-            self.path,
-            "w",
-            encoding="utf-8"
-        ) as file:
-
-            json.dump(
-                self.events,
-                file,
-                indent=4,
-                ensure_ascii=False
-            )
+        """Atomically save to the JSON file."""
+        atomic_write_json(self.path, self.events)
 
     def add_event(
         self,

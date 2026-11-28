@@ -1,11 +1,13 @@
 import json
 import os
 
+from core.storage import atomic_write_json, project_path
+
 
 class DocumentRegistry:
 
-    def __init__(self, path="data/document_registry.json"):
-        self.path = path
+    def __init__(self, path=None):
+        self.path = path if path is not None else project_path("data", "document_registry.json")
         self.documents = {}
 
         self.load()
@@ -25,21 +27,8 @@ class DocumentRegistry:
             self.documents = {}
 
     def save(self):
-        """
-        Save the document registry to a JSON file.
-        """
-        directory = os.path.dirname(self.path)
-
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-
-        with open(self.path, "w", encoding="utf-8") as file:
-            json.dump(
-                self.documents,
-                file,
-                indent=4,
-                ensure_ascii=False
-            )
+        """Atomically save to the JSON file."""
+        atomic_write_json(self.path, self.documents)
 
     def exists(self, source):
         """
