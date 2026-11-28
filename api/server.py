@@ -8,12 +8,14 @@ from fastapi.responses import JSONResponse
 from agents.agent import AIagent
 from core.config_loader import load_agent_config
 from core.composition import create_application
-from integrations.argument_validator import (
-    MCPArgumentValidationError,
-    MCPToolExecutionError,
-)
+from integrations.argument_validator import MCPArgumentValidationError
 from integrations.config_loader import MCPConfigLoader
-from core.exceptions import AgentError, PlanningError, ValidationError
+from core.exceptions import (
+    AgentError,
+    MCPCommunicationError,
+    PlanningError,
+    ValidationError,
+)
 from core.logger import configure_logging, get_log_file, logger
 from api.security import get_allowed_hosts, require_api_key
 from api.limits import (
@@ -52,7 +54,15 @@ async def lifespan(app: FastAPI):
         yield
 
     finally:
-        await manager.mcp_manager.close_all()
+        # A server that failed or was lost must not turn shutdown into an
+        # error: log what could not be closed and finish shutting down.
+        try:
+            await manager.mcp_manager.close_all()
+        except Exception as error:  # noqa: BLE001
+            logger.warning(
+                "[API] Some MCP servers did not close cleanly: %s",
+                type(error).__name__,
+            )
 
 
 app = FastAPI(lifespan=lifespan)
@@ -363,7 +373,8 @@ async def execute_mcp_tool(
             detail=str(error)
         ) from error
 
-    except MCPToolExecutionError as error:
+    except MCPCommunicationError as error:
+        # Covers MCPToolExecutionError and lost or missing connections.
         raise HTTPException(
             status_code=502,
             detail=str(error)
