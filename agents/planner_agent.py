@@ -3,6 +3,7 @@ import json
 from api.api_client import geminiAI  #, geminiEmbed, ollamaAI, ollamaEmbed
 from core.contracts import Plan
 from core.exceptions import PlanningError
+from core.prompting import UNTRUSTED_DATA_RULE, untrusted
 from memory.memory_context_builder import MemoryContextBuilder
 from memory.memory_manager import MemoryManager
 
@@ -40,14 +41,16 @@ class PlannerAgent:
 
         Your job is to transform a goal into a structured sequence of actions.
 
+        {UNTRUSTED_DATA_RULE}
+
         Goal:
-        {goal}
+        {untrusted("goal", goal)}
 
         Research information:
-        {research_context}
+        {untrusted("research", research_context)}
 
         Relevant memory from previous experiences:
-        {memory_context}
+        {untrusted("memory", memory_context)}
 
         Instructions:
 
@@ -108,20 +111,22 @@ class PlannerAgent:
 
         Your task is to revise a plan after execution feedback.
 
+        {UNTRUSTED_DATA_RULE}
+
         Goal:
-        {goal}
+        {untrusted("goal", goal)}
 
         Previous plan:
-        {previous_plan}
+        {untrusted("previous_plan", previous_plan)}
 
         Execution results:
-        {execution_results}
+        {untrusted("execution_results", execution_results)}
 
         Research information:
-        {research_context}
+        {untrusted("research", research_context)}
 
         Relevant memory from previous experiences:
-        {memory_context}
+        {untrusted("memory", memory_context)}
 
         Instructions:
         - Analyze which actions succeeded and which failed.

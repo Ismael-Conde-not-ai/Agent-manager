@@ -39,13 +39,17 @@ class MemoryContextBuilder:
                 result = experience.get("result", "")
                 error = experience.get("error", "")
                 lesson = experience.get("lesson", "")
+                source = experience.get("source")
 
-                lines.append(
+                line = (
                     f"- Goal: {goal_text}; "
                     f"Action: {action}; "
                     f"Success: {success}; "
                     f"Result: {result}"
                 )
+                if source:
+                    line += f"; Source: {source} tool"
+                lines.append(line)
 
                 if error:
                     lines.append(f"  Error: {error}")

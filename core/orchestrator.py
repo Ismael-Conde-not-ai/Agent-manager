@@ -237,6 +237,7 @@ class Orchestrator:
                 execution = await executor_agent.execute_plan(
                     plan,
                     agent,
+                    goal=goal,
                 )
             except AgentError as error:
                 execution = ExecutionResult(

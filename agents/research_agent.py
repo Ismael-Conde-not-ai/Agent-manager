@@ -1,6 +1,7 @@
 from api.api_client import geminiAI  #, geminiEmbed, ollamaAI, ollamaEmbed
 from core.contracts import ErrorCategory
 from core.exceptions import InternalAgentError
+from core.prompting import UNTRUSTED_DATA_RULE, untrusted
 from knowledge.knowledge_base import KnowledgeBase
 
 
@@ -35,11 +36,13 @@ class ResearchAgent:
         promt = f"""
         You are a research AI agent.
 
+        {UNTRUSTED_DATA_RULE}
+
         Research question:
-        {query}
+        {untrusted("research_question", query)}
 
         Relevant knowledge:
-        {context[:2000]}
+        {untrusted("knowledge_base", context[:2000])}
 
         Instructions:
         - Analyze the provided knowledge.

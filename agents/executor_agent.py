@@ -10,6 +10,17 @@ from core.contracts import (
 from core.logger import logger
 from core.exceptions import AgentError, ToolExecutionError
 
+# Tool output is stored as a short excerpt: replaying full raw output
+# into later prompts would spread any injected text it contains.
+MAX_EXPERIENCE_RESULT_CHARS = 500
+
+
+def _excerpt(text, limit=MAX_EXPERIENCE_RESULT_CHARS):
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    return text[:limit] + " [truncated]"
+
 
 class ExecutorAgent:
 
@@ -22,9 +33,12 @@ class ExecutorAgent:
         self.tool_execution_service = tool_execution_service
         self.results = []
 
-    async def execute_step(self, step, agent):
+    async def execute_step(self, step, agent, goal=None):
         """
         Executes one local or MCP tool and records its outcome.
+
+        goal: the workflow goal the experience is filed under. Defaults
+        to the agent's configured goal for legacy callers.
         """
 
         if isinstance(step, PlanStep):
@@ -124,11 +138,11 @@ class ExecutorAgent:
                 error=wrapped.to_error_info(),
             )
 
-        self._record_experience(agent, action, execution_result)
+        self._record_experience(agent, action, execution_result, goal)
 
         return execution_result
 
-    def _record_experience(self, agent, action, execution_result):
+    def _record_experience(self, agent, action, execution_result, goal=None):
         """
         Stores the execution outcome in the agent's memory.
         """
@@ -144,15 +158,17 @@ class ExecutorAgent:
                 return
 
             experience = {
-                "goal": getattr(agent, "goal", ""),
+                "goal": goal if goal else getattr(agent, "goal", ""),
                 "action": action,
-                "result": str(
+                "result": _excerpt(
                     execution_result.get(
                         "result",
                         execution_result.get("error", ""),
                     )
                 ),
                 "success": execution_result["success"],
+                # Provenance: which kind of tool produced this memory.
+                "source": execution_result.source,
             }
 
             if hasattr(agent, "energy"):
@@ -160,7 +176,7 @@ class ExecutorAgent:
 
             if not execution_result["success"]:
                 error = execution_result.get("error")
-                experience["error"] = (
+                experience["error"] = _excerpt(
                     error.get("message", "Unknown error")
                     if isinstance(error, dict)
                     else str(error or "Unknown error")
@@ -173,12 +189,15 @@ class ExecutorAgent:
                 "Failed to record execution experience"
             )
 
-    async def execute_plan(self, plan, agent):
+    async def execute_plan(self, plan, agent, goal=None):
         """
         Executes a sequence of local or MCP tool steps.
+
+        Results are kept local to this call, so concurrent workflows
+        sharing this executor cannot mix their results.
         """
 
-        self.results = []
+        results = []
 
         plan_model = plan if isinstance(plan, Plan) else Plan.from_legacy(plan)
         if plan_model is None:
@@ -192,22 +211,25 @@ class ExecutorAgent:
             )
 
         for step in plan_model:
-            result = await self.execute_step(step, agent)
-            self.results.append(
+            result = await self.execute_step(step, agent, goal=goal)
+            results.append(
                 StepExecutionResult(step=step, result=result)
             )
 
             if not result.success:
                 break
 
+        # Kept for callers that read the last run's results.
+        self.results = results
+
         return ExecutionResult(
-            success=self.evaluate_results(),
-            results=self.results,
+            success=self.evaluate_results(results),
+            results=results,
             error=(
                 next(
                     (
                         item.result.error
-                        for item in self.results
+                        for item in results
                         if not item.result.success
                     ),
                     None,
@@ -215,12 +237,15 @@ class ExecutorAgent:
             ),
         )
 
-    def evaluate_results(self):
+    def evaluate_results(self, results=None):
         """
         Evaluates the results of the executed plan.
         """
 
-        if not self.results:
+        if results is None:
+            results = self.results
+
+        if not results:
             return False
 
         return all(
@@ -229,5 +254,5 @@ class ExecutorAgent:
                 if isinstance(result, StepExecutionResult)
                 else result.get("success", False)
             )
-            for result in self.results
+            for result in results
         )

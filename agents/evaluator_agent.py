@@ -7,6 +7,7 @@ from core.contracts import (
     EvaluationResult,
 )
 from core.exceptions import EvaluationError
+from core.prompting import UNTRUSTED_DATA_RULE, untrusted
 
 
 class EvaluatorAgent:
@@ -22,19 +23,22 @@ class EvaluatorAgent:
         """
         prompt = f"""
         You are an objective evaluator agent.
-        Evaluate wheter the execution actually achieved the goal.
+        Evaluate whether the execution actually achieved the goal.
+
+        {UNTRUSTED_DATA_RULE}
 
         Goal:
-        {goal}
+        {untrusted("goal", goal)}
 
         Research:
-        {research}
+        {untrusted("research", research)}
 
         Plan:
-        {plan}
+        {untrusted("plan", plan)}
 
         Execution results:
-        {execution}
+        {untrusted("execution_results", execution)}
+
         Rules:
         - Check the execution results, not just the plan.
         - A successful tool call does not automatically mean the goal was achieved.
