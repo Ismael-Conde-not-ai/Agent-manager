@@ -1,0 +1,24 @@
+{
+    "servers": [
+        {
+            "name": "local_test_server",
+            "command": "python",
+            "args": [
+                "tests/mcp_test_server.py"
+            ],
+            "enabled": true,
+            "required": false,
+            "allowed_tools": ["add_numbers", "greet"]
+        },
+        {
+            "name": "http_test_server",
+            "transport": {
+                "type": "streamable-http",
+                "url": "http://127.0.0.1:8080/mcp"
+            },
+            "enabled": true,
+            "required": false,
+            "allowed_tools": ["add_numbers", "greet"]
+        }
+    ]
+}

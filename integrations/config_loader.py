@@ -1,6 +1,14 @@
 
 import json
+import os
+import re
 from pathlib import Path
+from urllib.parse import urlparse
+
+# Server names become the prefix of tool names ("server.tool"), so they
+# must not contain dots or other separators.
+SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+LOCAL_HTTP_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 class MCPConfigLoader:
@@ -8,6 +16,9 @@ class MCPConfigLoader:
     SUPPORTED_TRANSPORTS = {"stdio", "streamable-http"}
 
     def __init__(self, config_path=None):
+        if config_path is None:
+            config_path = os.environ.get("AGENT_MCP_CONFIG") or None
+
         if config_path is None:
             config_path = (
                 Path(__file__).resolve().parent.parent
@@ -61,6 +72,12 @@ class MCPConfigLoader:
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Each server must have a valid name")
 
+        if not SERVER_NAME_PATTERN.fullmatch(name):
+            raise ValueError(
+                f"Server name '{name}' may only contain letters, digits, "
+                "'_' and '-' (at most 64 characters)"
+            )
+
         if name in names:
             raise ValueError(f"Duplicate MCP server name: {name}")
 
@@ -71,6 +88,22 @@ class MCPConfigLoader:
         if not isinstance(enabled, bool):
             raise ValueError(
                 f"Server '{name}': enabled must be boolean"
+            )
+
+        required = server.get("required", True)
+
+        if not isinstance(required, bool):
+            raise ValueError(
+                f"Server '{name}': required must be boolean"
+            )
+
+        allowed_tools = server.get("allowed_tools", [])
+
+        if not isinstance(allowed_tools, list) or not all(
+            isinstance(tool, str) and tool.strip() for tool in allowed_tools
+        ):
+            raise ValueError(
+                f"Server '{name}': allowed_tools must be a list of tool names"
             )
 
         transport = server.get("transport")
@@ -148,4 +181,12 @@ class MCPConfigLoader:
         if not url.startswith(("http://", "https://")):
             raise ValueError(
                 f"Server '{name}': URL must use HTTP or HTTPS"
+            )
+
+        parsed = urlparse(url)
+
+        if parsed.scheme == "http" and parsed.hostname not in LOCAL_HTTP_HOSTS:
+            raise ValueError(
+                f"Server '{name}': plain HTTP is only allowed for local "
+                "servers; use HTTPS"
             )

@@ -23,6 +23,7 @@ class TestMCPAPIIntegration(unittest.TestCase):
                 "command": sys.executable,
                 "args": [str(SERVER_PATH)],
                 "enabled": True,
+                "allowed_tools": ["*"],
             }
         ]
 

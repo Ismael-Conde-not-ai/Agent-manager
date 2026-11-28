@@ -21,6 +21,7 @@ class TestMCPConfiguredIntegration(unittest.IsolatedAsyncioTestCase):
             "name": "http_test_server",
             "transport": {"type": "streamable-http", "url": url},
             "enabled": True,
+            "allowed_tools": ["add_numbers", "greet"],
         }]
 
         try:

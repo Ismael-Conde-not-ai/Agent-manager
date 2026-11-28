@@ -1,12 +1,37 @@
 
+import json
+import re
 from typing import Any  # noqa: F401
 
 from integrations.client import MCPClient
+from integrations.config_loader import SERVER_NAME_PATTERN
 from integrations.transport_factory import MCPTransportFactory
 from core.exceptions import (
     MCPCommunicationError,
     ValidationError,
 )
+from core.logger import logger
+
+ALLOW_ALL_TOOLS = "*"
+TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.\-/]{1,128}$")
+MAX_SCHEMA_BYTES = 32_768
+MAX_SCHEMA_DEPTH = 20
+
+
+def _schema_depth(value, depth=0):
+    if depth > MAX_SCHEMA_DEPTH:
+        return depth
+    if isinstance(value, dict):
+        return max(
+            (_schema_depth(item, depth + 1) for item in value.values()),
+            default=depth,
+        )
+    if isinstance(value, list):
+        return max(
+            (_schema_depth(item, depth + 1) for item in value),
+            default=depth,
+        )
+    return depth
 
 
 class MCPManager:
@@ -22,7 +47,21 @@ class MCPManager:
         env=None,
         cwd=None,
         transport=None,
+        allowed_tools=None,
     ):
+        """Connect a server and register its tools.
+
+        allowed_tools: None registers every tool (trusted code path);
+        a list registers only the named tools, and ["*"] registers all.
+        """
+        if not isinstance(server_name, str) or not SERVER_NAME_PATTERN.fullmatch(
+            server_name
+        ):
+            raise ValidationError(
+                f"Invalid MCP server name: {server_name!r}",
+                code="invalid_server_name",
+            )
+
         if server_name in self.clients:
             raise ValidationError(
                 f"Server '{server_name}' is already connected"
@@ -44,7 +83,7 @@ class MCPManager:
 
         try:
             tools = await client.list_tools()
-            self._register_tools(server_name, tools)
+            self._register_tools(server_name, tools, allowed_tools)
             return tools
 
         except MCPCommunicationError:
@@ -77,15 +116,28 @@ class MCPManager:
         try:
             for server_config in servers:
                 server_name = server_config["name"]
+                required = server_config.get("required", True)
 
-                transport = MCPTransportFactory.create(
-                    server_config
-                )
+                try:
+                    transport = MCPTransportFactory.create(
+                        server_config
+                    )
 
-                tools = await self.connect_server(
-                    server_name=server_name,
-                    transport=transport,
-                )
+                    tools = await self.connect_server(
+                        server_name=server_name,
+                        transport=transport,
+                        # Configured servers expose no tools unless listed.
+                        allowed_tools=server_config.get("allowed_tools", []),
+                    )
+                except Exception as error:
+                    if required:
+                        raise
+                    logger.warning(
+                        "[MCP] Optional server '%s' skipped: %s",
+                        server_name,
+                        type(error).__name__,
+                    )
+                    continue
 
                 connected_servers.append(server_name)
                 results[server_name] = tools
@@ -111,18 +163,68 @@ class MCPManager:
         return results
 
 
-    def _register_tools(self, server_name, tools):
+    def _register_tools(self, server_name, tools, allowed_tools=None):
         if self.tool_registry is None:
             return
 
+        allow_all = allowed_tools is None or ALLOW_ALL_TOOLS in allowed_tools
+        allowed = set(allowed_tools or [])
+        seen = set()
+
         for tool in tools:
+            tool_name = tool.get("name")
+
+            if not isinstance(tool_name, str) or not TOOL_NAME_PATTERN.fullmatch(
+                tool_name
+            ):
+                logger.warning(
+                    "[MCP] Server '%s': skipped tool with invalid name",
+                    server_name,
+                )
+                continue
+
+            if not allow_all and tool_name not in allowed:
+                logger.info(
+                    "[MCP] Server '%s': tool '%s' not in allowed_tools",
+                    server_name,
+                    tool_name,
+                )
+                continue
+
+            if tool_name in seen:
+                logger.warning(
+                    "[MCP] Server '%s': skipped duplicate tool '%s'",
+                    server_name,
+                    tool_name,
+                )
+                continue
+
+            input_schema = tool.get("input_schema") or {}
+            if not self._schema_within_limits(input_schema):
+                logger.warning(
+                    "[MCP] Server '%s': skipped tool '%s' with an oversized "
+                    "input schema",
+                    server_name,
+                    tool_name,
+                )
+                continue
+
+            seen.add(tool_name)
             self.tool_registry.register_mcp(
-                name=f"{server_name}.{tool['name']}",
+                name=f"{server_name}.{tool_name}",
                 server_name=server_name,
-                tool_name=tool["name"],
+                tool_name=tool_name,
                 description=tool.get("description", ""),
-                input_schema=tool.get("input_schema", {})
+                input_schema=input_schema,
             )
+
+    @staticmethod
+    def _schema_within_limits(schema):
+        try:
+            size = len(json.dumps(schema, default=str).encode("utf-8"))
+        except (TypeError, ValueError):
+            return False
+        return size <= MAX_SCHEMA_BYTES and _schema_depth(schema) <= MAX_SCHEMA_DEPTH
 
     def _unregister_tools(self, server_name):
         if self.tool_registry is None:

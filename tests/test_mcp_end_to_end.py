@@ -140,7 +140,8 @@ class TestMCPEndToEnd(unittest.IsolatedAsyncioTestCase):
                     "name": "configured_server",
                     "command": sys.executable,
                     "args": [str(SERVER_PATH)],
-                    "enabled": True
+                    "enabled": True,
+                    "allowed_tools": ["*"]
                 }
             ]
         }
@@ -196,6 +197,7 @@ class TestMCPEndToEnd(unittest.IsolatedAsyncioTestCase):
                     "url": url,
                 },
                 "enabled": True,
+                "allowed_tools": ["*"],
             }]
         )
 

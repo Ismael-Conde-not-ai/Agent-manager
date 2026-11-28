@@ -17,6 +17,9 @@ class ToolRegistry:
         description="",
         input_schema=None
     ):
+        if name in self.tools:
+            raise ValueError(f"Tool '{name}' is already registered")
+
         self.tools[name] = {
             "type": "mcp",
             "server_name": server_name,
