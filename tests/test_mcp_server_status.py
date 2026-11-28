@@ -40,9 +40,16 @@ def wait_for_port(port, timeout=15):
             time.sleep(0.05)
 
 
+NO_RECONNECT = {"AGENT_MCP_RECONNECT_MAX_ATTEMPTS": "0"}
+
+
 class TestServerStatus(unittest.IsolatedAsyncioTestCase):
+    """Detection only: reconnecting is disabled here (see test_mcp_reconnect)."""
 
     async def asyncSetUp(self):
+        env = patch.dict(os.environ, NO_RECONNECT)
+        env.start()
+        self.addCleanup(env.stop)
         self.registry = ToolRegistry()
         self.manager = MCPManager(tool_registry=self.registry)
         self.service = ToolExecutionService(self.registry, self.manager)
@@ -152,7 +159,7 @@ class TestApiReportsServerStatus(unittest.TestCase):
                  "args": [CHAOS_SERVER], "allowed_tools": ["echo", "crash"]},
             ]}), encoding="utf-8")
 
-            with patch.dict(os.environ, {"AGENT_MCP_CONFIG": str(config)}):
+            with patch.dict(os.environ, {"AGENT_MCP_CONFIG": str(config), **NO_RECONNECT}):
                 with make_client(app) as client:
                     before = client.get("/system/health").json()
                     crash = client.post("/mcp/tools/crashy.crash", json={})

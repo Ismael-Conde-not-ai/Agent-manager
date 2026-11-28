@@ -7,6 +7,11 @@
                                     (default 65536).
     AGENT_RATE_LIMIT_PER_MINUTE     Max expensive API requests per client per
                                     minute (default 30; 0 disables the limit).
+    AGENT_MCP_RECONNECT_MAX_ATTEMPTS  Reconnect attempts after a server is lost
+                                    (default 20; 0 disables reconnecting).
+    AGENT_MCP_RECONNECT_INITIAL_DELAY_SECONDS  First retry delay (default 1).
+    AGENT_MCP_RECONNECT_MAX_DELAY_SECONDS      Delay cap; doubles up to it
+                                    (default 60).
 
 Values are read on each call so a running process and tests see changes.
 """
@@ -41,6 +46,20 @@ def max_input_chars() -> int:
 
 def max_tool_argument_bytes() -> int:
     return int(_positive_number("AGENT_MAX_TOOL_ARGUMENT_BYTES", 65536))
+
+
+def mcp_reconnect_max_attempts() -> int:
+    return int(
+        _positive_number("AGENT_MCP_RECONNECT_MAX_ATTEMPTS", 20, allow_zero=True)
+    )
+
+
+def mcp_reconnect_initial_delay() -> float:
+    return _positive_number("AGENT_MCP_RECONNECT_INITIAL_DELAY_SECONDS", 1)
+
+
+def mcp_reconnect_max_delay() -> float:
+    return _positive_number("AGENT_MCP_RECONNECT_MAX_DELAY_SECONDS", 60)
 
 
 def rate_limit_per_minute() -> int:

@@ -1,4 +1,5 @@
 
+import asyncio
 import json
 import re
 from typing import Any  # noqa: F401
@@ -9,6 +10,11 @@ from integrations.transport_factory import MCPTransportFactory
 from core.exceptions import (
     MCPCommunicationError,
     ValidationError,
+)
+from core.limits import (
+    mcp_reconnect_initial_delay,
+    mcp_reconnect_max_attempts,
+    mcp_reconnect_max_delay,
 )
 from core.logger import logger
 
@@ -38,6 +44,8 @@ class MCPManager:
     def __init__(self, tool_registry=None):
         self.clients: dict[str, MCPClient] = {}
         self.tool_registry = tool_registry
+        self._allowed_tools: dict[str, list | None] = {}
+        self._reconnect_tasks: dict[str, asyncio.Task] = {}
 
     async def connect_server(
         self,
@@ -80,10 +88,12 @@ class MCPManager:
             )
 
         self.clients[server_name] = client
+        self._allowed_tools[server_name] = allowed_tools
 
         try:
             tools = await client.list_tools()
             self._register_tools(server_name, tools, allowed_tools)
+            client.on_lost = self._on_server_lost
             return tools
 
         except MCPCommunicationError:
@@ -240,7 +250,12 @@ class MCPManager:
         return [
             {
                 "name": name,
-                "status": getattr(client, "status", "connected"),
+                "status": (
+                    "reconnecting"
+                    if self.is_reconnecting(name)
+                    and getattr(client, "status", "connected") != "connected"
+                    else getattr(client, "status", "connected")
+                ),
                 "error": getattr(client, "error_code", None),
             }
             for name, client in self.clients.items()
@@ -267,8 +282,78 @@ class MCPManager:
             arguments or {}
         )
 
+    def _on_server_lost(self, client):
+        """Start reconnecting a server whose connection was lost."""
+        name = client.server_name
+        if self.clients.get(name) is not client:
+            return
+        if mcp_reconnect_max_attempts() == 0:
+            return
+        task = self._reconnect_tasks.get(name)
+        if task is not None and not task.done():
+            return
+        self._reconnect_tasks[name] = asyncio.get_running_loop().create_task(
+            self._reconnect(name, client),
+            name=f"mcp-reconnect:{name}",
+        )
+
+    async def _reconnect(self, name, client):
+        """Reconnect with exponential backoff; tools are registered again."""
+        delay = mcp_reconnect_initial_delay()
+        attempts = mcp_reconnect_max_attempts()
+
+        for attempt in range(1, attempts + 1):
+            await asyncio.sleep(delay)
+            if self.clients.get(name) is not client:
+                return
+
+            last_error = client.connection_error
+            try:
+                await client.close()
+                await client.connect(transport=client.transport)
+                tools = await client.list_tools()
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # noqa: BLE001
+                await client.close()
+                client.connection_error = (
+                    error if isinstance(error, MCPCommunicationError) else last_error
+                )
+                logger.info(
+                    "[MCP] Reconnect %s/%s to '%s' failed: %s",
+                    attempt,
+                    attempts,
+                    name,
+                    getattr(error, "code", type(error).__name__),
+                )
+                delay = min(delay * 2, mcp_reconnect_max_delay())
+                continue
+
+            self._unregister_tools(name)
+            self._register_tools(name, tools, self._allowed_tools.get(name))
+            logger.warning(
+                "[MCP] Reconnected to '%s' after %s attempt(s)", name, attempt
+            )
+            return
+
+        logger.warning(
+            "[MCP] Gave up reconnecting to '%s' after %s attempts", name, attempts
+        )
+
+    async def _cancel_reconnect(self, name):
+        task = self._reconnect_tasks.pop(name, None)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.wait({task})
+
+    def is_reconnecting(self, name):
+        task = self._reconnect_tasks.get(name)
+        return task is not None and not task.done()
+
     async def disconnect_server(self, server_name):
         client = self._get_client(server_name)
+        client.on_lost = None
+        await self._cancel_reconnect(server_name)
 
         try:
             await client.close()
@@ -287,6 +372,11 @@ class MCPManager:
 
     async def close_all(self):
         errors = []
+
+        for client in self.clients.values():
+            client.on_lost = None
+        for server_name in list(self._reconnect_tasks):
+            await self._cancel_reconnect(server_name)
 
         for server_name, client in reversed(list(self.clients.items())):
             try:

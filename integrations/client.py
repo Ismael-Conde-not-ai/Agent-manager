@@ -64,6 +64,8 @@ class MCPClient:
         self._stop: asyncio.Event | None = None
         # Why the last connection ended unexpectedly, if it did.
         self.connection_error: BaseException | None = None
+        # Called with this client when an established connection is lost.
+        self.on_lost = None
 
     @property
     def is_connected(self) -> bool:
@@ -207,8 +209,10 @@ class MCPClient:
             ready.set_exception(error)
             return
         if self._stop is not None and self._stop.is_set():
-            # Errors while closing on request are logged, not raised.
-            logger.warning(
+            # Errors while closing on request are logged, not raised. After a
+            # known loss they are expected, so they are only informational.
+            log = logger.info if self.connection_error is not None else logger.warning
+            log(
                 "[MCP] Server '%s' did not close cleanly: %s",
                 self.server_name,
                 type(error).__name__,
@@ -227,6 +231,7 @@ class MCPClient:
             self.server_name,
             error.code,
         )
+        self._notify_lost()
 
     async def _stop_owner(self, force=False) -> None:
         owner = self._owner
@@ -322,7 +327,8 @@ class MCPClient:
             details={"server_name": self.server_name},
             cause=cause,
         )
-        if self._connected:
+        was_connected = self._connected
+        if was_connected:
             logger.warning(
                 "[MCP] Server '%s' marked down: %s", self.server_name, code
             )
@@ -331,7 +337,17 @@ class MCPClient:
         # Let the owner task close the broken transport in the background.
         if self._stop is not None:
             self._stop.set()
+        if was_connected:
+            self._notify_lost()
         return error
+
+    def _notify_lost(self) -> None:
+        if self.on_lost is None:
+            return
+        try:
+            self.on_lost(self)
+        except Exception:  # noqa: BLE001
+            logger.exception("[MCP] on_lost callback failed")
 
     def _ensure_connected(self) -> None:
         if not self._connected or self.session is None:
