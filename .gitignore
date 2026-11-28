@@ -1,8 +1,18 @@
+# Python
 .venv/
 __pycache__/
 *.pyc
-.vscode/launch.json
+.pytest_cache/
+
+# Secrets
 .env
 .env.*
-data/vector_db/
-.log
+
+# Editor
+.vscode/launch.json
+
+# Runtime state: logs, memory, knowledge index and registries
+logs/
+*.log
+data/*
+!data/.gitkeep

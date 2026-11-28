@@ -27,7 +27,9 @@ python -m unittest tests.test_orchestrator.TestOrchestrator.test_missing_agent -
 Test notes:
 - `tests/test_planner_real_gemini.py` calls the real Gemini API and needs `GEMINI_API_KEY` (loaded from `.env`). Run it explicitly as a script.
 - `tests/mcp_test_server.py` (stdio) and `tests/mcp_http_test_server.py` / `tests/mcp_http_server_fixture.py` (streamable HTTP, dynamic ports) are MCP test servers that the tests start themselves. They are not test cases.
-- Tests must isolate their data in temp dirs. For example, build `MemoryManager(persistent=PersistentMemory(path=...), experience=ExperienceMemory(path=...))`. Defaults write to real files under `data/` and `logs/agent.log`, and tests must not modify those.
+- Tests must isolate their data in temp dirs. For example, build `MemoryManager(persistent=PersistentMemory(path=...), experience=ExperienceMemory(path=...))`. Defaults write to real files under `data/`, and tests must not modify those.
+- Logging: `core/logger.py` attaches no file handler at import. `configure_logging()` (called from the API lifespan and `main.py`) adds a rotating handler at `logs/agent.log`, or at `AGENT_LOG_FILE` when set. A test that enters the API lifespan (`with TestClient(app)`) must `import log_isolation` first, so it logs to a temp file.
+- `logs/` and `data/` are runtime state and are gitignored. Every loader starts empty when its file is missing.
 
 ## Architecture
 

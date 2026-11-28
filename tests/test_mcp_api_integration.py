@@ -1,3 +1,4 @@
+import log_isolation  # noqa: F401  (must run before the app starts)
 import sys
 import unittest
 from pathlib import Path

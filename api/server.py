@@ -13,7 +13,7 @@ from integrations.argument_validator import (
 )
 from integrations.config_loader import MCPConfigLoader
 from core.exceptions import AgentError, PlanningError, ValidationError
-from core.logger import logger
+from core.logger import configure_logging, get_log_file, logger
 application = create_application()
 manager = application.manager
 orchestrator = application.orchestrator
@@ -31,6 +31,8 @@ async def lifespan(app: FastAPI):
     Connects configured MCP servers on startup
     and closes all connections on shutdown.
     """
+
+    configure_logging()
 
     try:
         config_loader = MCPConfigLoader()
@@ -179,7 +181,7 @@ def system_metrics ():
 def get_logs():
     '''Returns last 20 log entries, if not return error log'''
     try:
-        with open("logs/agent.log","r") as file:
+        with open(get_log_file(), "r", encoding="utf-8") as file:
             logs = file.readlines()
 
         return {"logs":logs[-20:]}
