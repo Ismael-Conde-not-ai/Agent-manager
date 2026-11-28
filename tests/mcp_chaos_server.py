@@ -1,6 +1,7 @@
 """An MCP server that misbehaves on demand, for resilience tests.
 
 Run with no arguments for stdio, or with --http-port N for streamable HTTP.
+--startup-delay S waits S seconds before serving.
 """
 
 import argparse
@@ -61,7 +62,12 @@ def big(megabytes: int) -> str:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--http-port", type=int)
+    parser.add_argument(
+        "--startup-delay", type=float, default=0,
+        help="Seconds to wait before serving, to imitate a slow server.",
+    )
     args = parser.parse_args()
+    time.sleep(args.startup_delay)
     if args.http_port:
         server.run(
             "streamable-http",

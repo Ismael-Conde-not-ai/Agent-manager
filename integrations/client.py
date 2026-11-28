@@ -7,16 +7,38 @@ import anyio
 import httpx2
 from mcp import ClientSession
 from mcp.shared.exceptions import MCPError
-from mcp.types import CONNECTION_CLOSED, INVALID_REQUEST
+from mcp.types import CONNECTION_CLOSED, INVALID_REQUEST, REQUEST_TIMEOUT
 
 from core.exceptions import MCPCommunicationError, ValidationError
-from core.limits import mcp_timeout_seconds
+from core.limits import mcp_connect_timeout_seconds, mcp_timeout_seconds
 from core.logger import logger
 from integrations.transports.base import MCPTransport
 from integrations.transports.stdio_transport import StdioTransport
 
 # How long close() waits for a connection to shut down before cancelling it.
 CLOSE_TIMEOUT_SECONDS = 10
+# Extra time on top of the connect timeout before connect() gives up on a
+# transport that never even reached the MCP handshake.
+CONNECT_DEADLINE_GRACE_SECONDS = 2
+# After a failed connect, how long connect() waits for cleanup before
+# leaving it to finish in the background. A stuck stdio server can take
+# several seconds to exit, and the connection has already failed.
+FAILED_CONNECT_CLEANUP_SECONDS = 1
+
+# Owner tasks still cleaning up after a failed connect. Holding them here
+# keeps them from being garbage collected before they finish.
+_background_cleanups: set[asyncio.Task] = set()
+
+
+def _finish_in_background(task: asyncio.Task) -> None:
+    _background_cleanups.add(task)
+
+    def done(finished):
+        _background_cleanups.discard(finished)
+        if not finished.cancelled():
+            finished.exception()  # Mark any exception as retrieved.
+
+    task.add_done_callback(done)
 
 # Errors that mean the server could not be reached or the link broke, as
 # opposed to a server that answered but failed to initialise.
@@ -27,6 +49,15 @@ CONNECTION_ERRORS = (
     anyio.BrokenResourceError,
     anyio.EndOfStream,
 )
+
+
+def is_request_timeout(error: BaseException) -> bool:
+    """True if the error, or any error inside an exception group, is one."""
+    if isinstance(error, MCPError) and error.error.code == REQUEST_TIMEOUT:
+        return True
+    if isinstance(error, BaseExceptionGroup):
+        return any(is_request_timeout(sub) for sub in error.exceptions)
+    return False
 
 
 def is_connection_error(error: BaseException) -> bool:
@@ -95,7 +126,14 @@ class MCPClient:
         env: dict[str, str] | None = None,
         cwd: str | None = None,
         transport: MCPTransport | None = None,
+        connect_timeout: float | None = None,
     ) -> None:
+        """Connect and initialise the session.
+
+        connect_timeout: seconds allowed for starting the server and the MCP
+        handshake (default AGENT_MCP_CONNECT_TIMEOUT_SECONDS). Tool calls
+        use their own, separate timeout.
+        """
         if self._connected or (self._owner is not None and not self._owner.done()):
             raise MCPCommunicationError(
                 f"Server '{self.server_name}' is already connected."
@@ -122,48 +160,72 @@ class MCPClient:
 
         self.transport = selected_transport
         self.connection_error = None
+        timeout = (
+            connect_timeout
+            if connect_timeout is not None
+            else mcp_connect_timeout_seconds()
+        )
 
         ready = asyncio.get_running_loop().create_future()
         self._stop = asyncio.Event()
         self._owner = asyncio.create_task(
-            self._own_connection(selected_transport, ready, self._stop),
+            self._own_connection(selected_transport, ready, self._stop, timeout),
             name=f"mcp-connection:{self.server_name}",
         )
 
         try:
-            await ready
+            done, _ = await asyncio.wait(
+                {ready}, timeout=timeout + CONNECT_DEADLINE_GRACE_SECONDS
+            )
+            if not done:
+                # The transport never reached the handshake (for example a
+                # server process that hangs before speaking MCP).
+                await self._stop_owner(
+                    force=True, wait=FAILED_CONNECT_CLEANUP_SECONDS
+                )
+                raise MCPCommunicationError(
+                    f"MCP server '{self.server_name}' did not start within "
+                    f"{timeout:g} s.",
+                    code="mcp_connect_timeout",
+                    details={"server_name": self.server_name, "timeout": timeout},
+                )
+            ready.result()
         except asyncio.CancelledError:
             # The caller was cancelled while connecting: stop the owner now.
-            await self._stop_owner(force=True)
+            await self._stop_owner(force=True, wait=FAILED_CONNECT_CLEANUP_SECONDS)
             raise
         except MCPCommunicationError:
-            await self._stop_owner()
+            await self._stop_owner(wait=FAILED_CONNECT_CLEANUP_SECONDS)
             raise
         except Exception as error:
-            await self._stop_owner()
+            await self._stop_owner(wait=FAILED_CONNECT_CLEANUP_SECONDS)
+            if is_request_timeout(error):
+                code = "mcp_connect_timeout"
+            elif is_connection_error(error):
+                code = "mcp_connection_failed"
+            else:
+                code = "mcp_initialization_failed"
             raise MCPCommunicationError(
                 f"Failed to connect to MCP server '{self.server_name}'.",
-                code=(
-                    "mcp_connection_failed"
-                    if is_connection_error(error)
-                    else "mcp_initialization_failed"
-                ),
+                code=code,
                 details={"server_name": self.server_name},
                 cause=error,
             ) from error
 
-    async def _own_connection(self, transport, ready, stop) -> None:
+    async def _own_connection(self, transport, ready, stop, connect_timeout) -> None:
         """Open, hold and close one connection. Runs as its own task."""
         try:
             async with AsyncExitStack() as stack:
                 read_stream, write_stream = await stack.enter_async_context(
                     transport.open()
                 )
+                # The session default covers initialize and tool discovery;
+                # call_tool passes the shorter tool-call timeout itself.
                 session = await stack.enter_async_context(
                     ClientSession(
                         read_stream,
                         write_stream,
-                        read_timeout_seconds=mcp_timeout_seconds(),
+                        read_timeout_seconds=connect_timeout,
                     )
                 )
                 await session.initialize()
@@ -233,7 +295,12 @@ class MCPClient:
         )
         self._notify_lost()
 
-    async def _stop_owner(self, force=False) -> None:
+    async def _stop_owner(self, force=False, wait=None) -> None:
+        """Stop the owner task.
+
+        wait: if given, wait at most this long and then let the owner finish
+        its cleanup in the background instead of cancelling it again.
+        """
         owner = self._owner
         if owner is None:
             return
@@ -241,7 +308,15 @@ class MCPClient:
             self._stop.set()
         if force and not owner.done():
             owner.cancel()
-        done, _ = await asyncio.wait({owner}, timeout=CLOSE_TIMEOUT_SECONDS)
+        done, _ = await asyncio.wait(
+            {owner}, timeout=CLOSE_TIMEOUT_SECONDS if wait is None else wait
+        )
+        if not done and wait is not None:
+            _finish_in_background(owner)
+            self._owner = None
+            self.session = None
+            self._connected = False
+            return
         if not done:
             logger.warning(
                 "[MCP] Server '%s' did not close within %s s; cancelling",

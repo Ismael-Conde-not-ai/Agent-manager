@@ -1,7 +1,10 @@
 """Resource limits, read from the environment with safe defaults.
 
     AGENT_LLM_TIMEOUT_SECONDS       Timeout for one LLM request (default 60).
-    AGENT_MCP_TIMEOUT_SECONDS       Timeout for one MCP request (default 30).
+    AGENT_MCP_TIMEOUT_SECONDS       Timeout for one MCP tool call (default 30).
+    AGENT_MCP_CONNECT_TIMEOUT_SECONDS  Timeout for starting and initialising
+                                    an MCP server (default 60); a server's
+                                    connect_timeout_seconds overrides it.
     AGENT_MAX_INPUT_CHARS           Max length of a goal or query (default 2000).
     AGENT_MAX_TOOL_ARGUMENT_BYTES   Max JSON size of MCP tool arguments
                                     (default 65536).
@@ -38,6 +41,10 @@ def llm_timeout_seconds() -> float:
 
 def mcp_timeout_seconds() -> float:
     return _positive_number("AGENT_MCP_TIMEOUT_SECONDS", 30)
+
+
+def mcp_connect_timeout_seconds() -> float:
+    return _positive_number("AGENT_MCP_CONNECT_TIMEOUT_SECONDS", 60)
 
 
 def max_input_chars() -> int:

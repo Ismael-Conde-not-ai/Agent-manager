@@ -115,6 +115,17 @@ class MCPConfigLoader:
                 f"Server '{name}': idempotent_tools must be a list of tool names"
             )
 
+        connect_timeout = server.get("connect_timeout_seconds")
+
+        if connect_timeout is not None and (
+            isinstance(connect_timeout, bool)
+            or not isinstance(connect_timeout, (int, float))
+            or connect_timeout <= 0
+        ):
+            raise ValueError(
+                f"Server '{name}': connect_timeout_seconds must be a positive number"
+            )
+
         transport = server.get("transport")
 
         # Backward compatibility:

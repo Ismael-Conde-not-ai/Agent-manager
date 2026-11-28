@@ -46,6 +46,7 @@ class MCPManager:
         self.tool_registry = tool_registry
         self._allowed_tools: dict[str, list | None] = {}
         self._idempotent_tools: dict[str, set[str]] = {}
+        self._connect_timeouts: dict[str, float | None] = {}
         self._reconnect_tasks: dict[str, asyncio.Task] = {}
 
     async def connect_server(
@@ -58,6 +59,7 @@ class MCPManager:
         transport=None,
         allowed_tools=None,
         idempotent_tools=None,
+        connect_timeout=None,
     ):
         """Connect a server and register its tools.
 
@@ -65,6 +67,8 @@ class MCPManager:
         a list registers only the named tools, and ["*"] registers all.
         idempotent_tools: tools that are safe to call twice, so a timed-out
         or interrupted call may be retried.
+        connect_timeout: seconds to start and initialise the server; None
+        uses AGENT_MCP_CONNECT_TIMEOUT_SECONDS. Kept for reconnects.
         """
         if not isinstance(server_name, str) or not SERVER_NAME_PATTERN.fullmatch(
             server_name
@@ -82,18 +86,22 @@ class MCPManager:
         client = MCPClient(server_name)
 
         if transport is not None:
-            await client.connect(transport=transport)
+            await client.connect(
+                transport=transport, connect_timeout=connect_timeout
+            )
         else:
             await client.connect(
                 command=command,
                 args=args,
                 env=env,
                 cwd=cwd,
+                connect_timeout=connect_timeout,
             )
 
         self.clients[server_name] = client
         self._allowed_tools[server_name] = allowed_tools
         self._idempotent_tools[server_name] = set(idempotent_tools or [])
+        self._connect_timeouts[server_name] = connect_timeout
 
         try:
             tools = await client.list_tools()
@@ -144,6 +152,7 @@ class MCPManager:
                         # Configured servers expose no tools unless listed.
                         allowed_tools=server_config.get("allowed_tools", []),
                         idempotent_tools=server_config.get("idempotent_tools", []),
+                        connect_timeout=server_config.get("connect_timeout_seconds"),
                     )
                 except Exception as error:
                     if required:
@@ -317,7 +326,10 @@ class MCPManager:
             last_error = client.connection_error
             try:
                 await client.close()
-                await client.connect(transport=client.transport)
+                await client.connect(
+                    transport=client.transport,
+                    connect_timeout=self._connect_timeouts.get(name),
+                )
                 tools = await client.list_tools()
             except asyncio.CancelledError:
                 raise

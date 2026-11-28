@@ -265,11 +265,13 @@ class TestMCPManager(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(factory.call_count, 2)
 
         self.manager.clients["server_stdio"].connect.assert_awaited_once_with(
-            transport=stdio_transport
+            transport=stdio_transport,
+            connect_timeout=None,
         )
 
         self.manager.clients["server_http"].connect.assert_awaited_once_with(
-            transport=http_transport
+            transport=http_transport,
+            connect_timeout=None,
         )
 
 
