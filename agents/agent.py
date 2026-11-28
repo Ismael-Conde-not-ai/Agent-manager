@@ -99,8 +99,10 @@ class AIagent:
             try:
                 result_text = self.tool_registry.execute(toolName, self)
                 success = True
-            except Exception as e:  # noqa: BLE001
-                result_text = f"error: {str(e)}"  # noqa: RUF010
+            except Exception:  # noqa: BLE001
+                # Details go to the log, not into memory or API responses.
+                logger.exception("%s tool '%s' failed", self.name, toolName)
+                result_text = "error: tool execution failed"
                 success = False
 
         logger.info(f"{self.name} success: {success}")

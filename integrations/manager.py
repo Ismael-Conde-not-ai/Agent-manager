@@ -100,7 +100,7 @@ class MCPManager:
                 self.clients.pop(server_name, None)
                 self._unregister_tools(server_name)
             raise MCPCommunicationError(
-                f"Discovery failed for MCP server '{server_name}': {error}",
+                f"Discovery failed for MCP server '{server_name}'.",
                 code="mcp_discovery_failed",
                 details={"server_name": server_name},
                 cause=error,

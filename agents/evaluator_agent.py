@@ -90,15 +90,21 @@ class EvaluatorAgent:
                 evidence=evidence,
             )
         except (json.JSONDecodeError, ValueError, IndexError) as error:
+            # Only the format checks above have messages written for
+            # readers; parser errors are replaced by a fixed message.
+            if isinstance(error, (json.JSONDecodeError, IndexError)):
+                reason = "the response was not valid JSON"
+            else:
+                reason = str(error)
             return EvaluationResult(
                 success=False,
                 evaluation=(
                     "Error could not be parsed reliably. "
-                    f"Reason: {error}"
+                    f"Reason: {reason}"
                 ),
                 error=ErrorInfo(
                     code="invalid_evaluation",
-                    message=str(error),
+                    message=reason,
                     category=ErrorCategory.EVALUATION,
                 ),
             )

@@ -8,6 +8,9 @@ DEFAULT_LOG_FILE = PROJECT_ROOT / "logs" / "agent.log"
 LOG_FORMAT = "%(asctime)s - %(message)s"
 MAX_LOG_BYTES = 1_000_000
 LOG_BACKUP_COUNT = 5
+# Third-party loggers that log request details (URLs, MCP session IDs)
+# at INFO. Only their warnings and errors reach the log file.
+QUIET_LOGGERS = ("httpx", "httpx2", "httpcore", "httpcore2", "mcp")
 
 logger = logging.getLogger("agent")
 # Silent until an entry point configures logging, so importing modules
@@ -43,6 +46,8 @@ def configure_logging() -> Path:
     root = logging.getLogger()
     root.addHandler(handler)
     root.setLevel(logging.INFO)
+    for name in QUIET_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
     _file_handler = handler
     return log_file
