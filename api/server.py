@@ -180,10 +180,16 @@ def agent_status():
 
 @app.get("/system/health")
 def system_health():
-    '''It tells if the system is operational'''
+    '''It tells if the system is operational, and which MCP servers are down.'''
+    servers = manager.mcp_manager.server_status()
+    down = [server["name"] for server in servers if server["status"] != "connected"]
     return{
-        "status":"running",
-        "agent_loaded": agent is not None
+        "status": "degraded" if down else "running",
+        "agent_loaded": agent is not None,
+        "mcp": {
+            "connected": len(servers) - len(down),
+            "down": down,
+        },
     }
 
 @app.get("/system/metrics", dependencies=PROTECTED)
@@ -307,10 +313,13 @@ def knowledge_search(query: str = Depends(query_param)):
 async def list_mcp_servers():
     """Returns all currently connected MCP servers."""
 
-    servers = await manager.mcp_manager.list_servers()
+    servers = manager.mcp_manager.server_status()
 
     return {
-        "connected_servers": servers,
+        "connected_servers": [
+            server["name"] for server in servers if server["status"] == "connected"
+        ],
+        "servers": servers,
         "total": len(servers)
     }
 
@@ -330,7 +339,10 @@ def list_mcp_tools():
                 "server_name": tool.get("server_name"),
                 "tool_name": tool.get("tool_name"),
                 "description": tool.get("description", ""),
-                "input_schema": tool.get("input_schema", {})
+                "input_schema": tool.get("input_schema", {}),
+                "available": manager.mcp_manager.is_server_available(
+                    tool.get("server_name")
+                ),
             })
 
     return {

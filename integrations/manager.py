@@ -235,6 +235,21 @@ class MCPManager:
     async def list_servers(self):
         return list(self.clients.keys())
 
+    def server_status(self):
+        """Each server's name, status (connected, down, disconnected) and reason."""
+        return [
+            {
+                "name": name,
+                "status": getattr(client, "status", "connected"),
+                "error": getattr(client, "error_code", None),
+            }
+            for name, client in self.clients.items()
+        ]
+
+    def is_server_available(self, server_name):
+        client = self.clients.get(server_name)
+        return client is not None and getattr(client, "status", "connected") == "connected"
+
     async def list_tools(self, server_name):
         client = self._get_client(server_name)
         return await client.list_tools()

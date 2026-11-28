@@ -6,6 +6,8 @@ from typing import Any
 import anyio
 import httpx2
 from mcp import ClientSession
+from mcp.shared.exceptions import MCPError
+from mcp.types import CONNECTION_CLOSED, INVALID_REQUEST
 
 from core.exceptions import MCPCommunicationError, ValidationError
 from core.limits import mcp_timeout_seconds
@@ -66,6 +68,23 @@ class MCPClient:
     @property
     def is_connected(self) -> bool:
         return self._connected and self.session is not None
+
+    @property
+    def status(self) -> str:
+        """connected, down (the connection was lost) or disconnected."""
+        if self.is_connected:
+            return "connected"
+        if self.connection_error is not None:
+            return "down"
+        return "disconnected"
+
+    @property
+    def error_code(self) -> str | None:
+        """Why the server is down, as an error code."""
+        error = self.connection_error
+        if error is None:
+            return None
+        return getattr(error, "code", None) or type(error).__name__
 
     async def connect(
         self,
@@ -195,11 +214,18 @@ class MCPClient:
                 type(error).__name__,
             )
             return
+        if not isinstance(error, MCPCommunicationError):
+            error = MCPCommunicationError(
+                f"Lost connection to MCP server '{self.server_name}'.",
+                code="mcp_connection_lost",
+                details={"server_name": self.server_name},
+                cause=error,
+            )
         self.connection_error = error
         logger.warning(
             "[MCP] Lost connection to server '%s': %s",
             self.server_name,
-            type(error).__name__,
+            error.code,
         )
 
     async def _stop_owner(self, force=False) -> None:
@@ -258,28 +284,68 @@ class MCPClient:
         )
 
     async def _request(self, request):
-        """Await a session request; a library-internal cancel becomes an error."""
+        """Await a session request and detect a lost connection.
+
+        A closed connection or an expired HTTP session marks the server down,
+        so later calls fail fast instead of each discovering it again. Other
+        errors, including timeouts, leave the server up.
+        """
         try:
             return await request
         except asyncio.CancelledError as error:
             task = asyncio.current_task()
             if task is not None and task.cancelling() > 0:
                 raise
-            raise MCPCommunicationError(
-                f"Lost connection to MCP server '{self.server_name}'.",
-                code="mcp_connection_lost",
-                details={"server_name": self.server_name},
-                cause=error,
-            ) from error
+            raise self._lost(error, "mcp_connection_lost") from error
+        except MCPError as error:
+            code = error.error.code
+            message = (error.error.message or "").lower()
+            if code == CONNECTION_CLOSED:
+                raise self._lost(error, "mcp_connection_lost") from error
+            if code == INVALID_REQUEST and "session" in message:
+                raise self._lost(error, "mcp_session_expired") from error
+            raise
+        except Exception as error:
+            if is_connection_error(error):
+                raise self._lost(error, "mcp_connection_lost") from error
+            raise
+
+    def _lost(self, cause, code) -> MCPCommunicationError:
+        """Mark the connection lost and build the error to raise."""
+        error = MCPCommunicationError(
+            (
+                f"MCP server '{self.server_name}' session expired."
+                if code == "mcp_session_expired"
+                else f"Lost connection to MCP server '{self.server_name}'."
+            ),
+            code=code,
+            details={"server_name": self.server_name},
+            cause=cause,
+        )
+        if self._connected:
+            logger.warning(
+                "[MCP] Server '%s' marked down: %s", self.server_name, code
+            )
+        self.connection_error = error
+        self._connected = False
+        # Let the owner task close the broken transport in the background.
+        if self._stop is not None:
+            self._stop.set()
+        return error
 
     def _ensure_connected(self) -> None:
         if not self._connected or self.session is None:
             raise MCPCommunicationError(
                 f"Server '{self.server_name}' is not connected.",
                 code="mcp_not_connected",
-                details={"server_name": self.server_name},
+                details={
+                    "server_name": self.server_name,
+                    "status": self.status,
+                    "reason": self.error_code,
+                },
             )
 
     async def close(self) -> None:
         """Close the connection. Never raises for a connection already lost."""
         await self._stop_owner()
+        self.connection_error = None
