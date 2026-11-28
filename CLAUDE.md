@@ -1,0 +1,70 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Agent Manager is a Python backend for building, running and coordinating AI agents. It is meant to be a generic, extensible agent core: other projects plug in as external services or MCP servers, not as hard-coded dependencies. `Agent_Manager_Resumen_Proyecto_Bitacora.md` (Spanish) is the project log. It records the roadmap, the current phase and the working rules. Read it before starting a new phase of work.
+
+## Commands
+
+Windows dev environment with a `.venv`.
+
+```bash
+pip install -r requirements.txt
+
+# Run the API (VS Code launch config "Debug FastAPI" does the same on port 8000)
+uvicorn api.server:app --reload
+
+# Full test suite (unittest; pytest also works as a runner)
+python -m unittest discover -s tests -v
+
+# Single file / single test
+python -m unittest tests.test_orchestrator -v
+python -m unittest tests.test_orchestrator.TestOrchestrator.test_missing_agent -v
+```
+
+Test notes:
+- `tests/test_planner_real_gemini.py` calls the real Gemini API and needs `GEMINI_API_KEY` (loaded from `.env`). Run it explicitly as a script.
+- `tests/mcp_test_server.py` (stdio) and `tests/mcp_http_test_server.py` / `tests/mcp_http_server_fixture.py` (streamable HTTP, dynamic ports) are MCP test servers that the tests start themselves. They are not test cases.
+- Tests must isolate their data in temp dirs. For example, build `MemoryManager(persistent=PersistentMemory(path=...), experience=ExperienceMemory(path=...))`. Defaults write to real files under `data/` and `logs/agent.log`, and tests must not modify those.
+
+## Architecture
+
+**Composition root.** `core/composition.py::create_application()` builds a single shared object graph. It creates `MemoryManager`, `KnowledgeBase`, `ToolRegistry`, `MCPManager(tool_registry)` and `ToolExecutionService(registry, mcp_manager)`. It hands all of them to `Manager` and injects them into the four agents and the `Orchestrator`. Components must receive their dependencies through this root rather than creating their own instances. Many constructors still fall back to `X()` when passed `None`, for backward compatibility, and tests check dependency identity to catch duplicates. `api/server.py` calls `create_application()` at import time. Its lifespan connects the MCP servers listed in `config/mcp_servers.json` and closes them on shutdown.
+
+**Workflow** (`core/orchestrator.py::Orchestrator.run(goal, agent, max_retries)`):
+1. `ResearchAgent.research` (sync, uses the RAG `KnowledgeBase`) produces a `ResearchResult`.
+2. `PlannerAgent.create_plan` (sync, Gemini) returns text. `parse_plan` turns it into a `Plan.from_legacy(...)`, and `validate_plan` checks it. An invalid plan is recorded as a failed attempt, and its validation feedback goes into the next `replan`.
+3. `await ExecutorAgent.execute_plan(plan, agent)` (async) runs each step through `ToolExecutionService`.
+4. `EvaluatorAgent.evaluate` (sync, Gemini) returns an `EvaluationResult`.
+5. The loop stops on success, when `max_retries` is used up, or when an error has `retryable=False`. Otherwise it calls `planner.replan(...)` with the execution and evaluation feedback. The result is a `WorkflowResult`.
+
+The planner's prompt pulls in past experiences through `memory/memory_context_builder.py`, so plans learn from previous runs.
+
+**Typed contracts** (`core/contracts.py`). These are Pydantic models with `extra="forbid"`: `Plan`/`PlanStep`, `ToolResult` (`source: "local" | "mcp"`), `ExecutionResult`, `EvaluationResult`, `WorkflowResult` and `ErrorInfo`. They deliberately support legacy dict-style access (`__getitem__`, `.get`, `from_legacy`, `to_legacy_dict`, `Plan == list`), so older callers, API routes and tests keep working. Keep that compatibility unless removing it is an explicit decision.
+
+**Errors** (`core/exceptions.py`). `AgentError` subclasses carry `code`, an `ErrorCategory`, `retryable` and `details`, and convert with `.to_error_info()`. The Orchestrator turns `AgentError`s into a failed `WorkflowResult`, and wraps unexpected exceptions as `InternalAgentError`/`PlanningError`. The API's exception handler maps categories to HTTP codes: validation/planning → 422, execution/tool/mcp/evaluation/research → 502, internal → 500 with a generic message.
+
+**Tools.** `ToolRegistry` holds two kinds of entries:
+- Local tools are `{"type": "local", "handler": fn}`, where the handler has the signature `handler(agent)` and mutates agent state such as `energy`/`status`. The `Manager` registers `work`, `rest`, `recharge` and `search_knowledge`. These names are also hard-coded as the allowed actions in the planner prompt.
+- MCP tools are registered by `MCPManager` when it discovers a server's tools, under the name `"{server_name}.{tool_name}"`, and take `arguments` checked against their `input_schema`.
+
+`ToolExecutionService.execute(tool_name, agent, arguments)` is the single dispatch point. Agents should not branch on tool type themselves.
+
+**MCP** (`integrations/`). `MCPManager` manages one `MCPClient` per server. `MCPTransportFactory` picks `stdio` or `streamable-http` from the server's config. A server entry with no `transport` key falls back to the legacy stdio format (`command`/`args`/`cwd`). `MCPArgumentValidator` validates call arguments. The MCP integration must stay generic, with no server-specific code. `tools/mcp_client.py` is older code; the current path is `integrations/`.
+
+**Knowledge / RAG** (`knowledge/`). `KnowledgeBase` chunks and indexes `knowledge/documents/*` into a persistent Chroma store at `data/vector_db`, which is gitignored. Registry, history, events and sync files under `data/` track document hashes, which `check_consistency` and `repair_*` use.
+
+**Memory** (`memory/`). `MemoryManager` combines working memory, `PersistentMemory` (`data/memory.json`) and `ExperienceMemory` (past runs and lessons, with relevance-based retrieval).
+
+**LLM providers** (`api/api_client.py`). The agents use `geminiAI` (google-genai, `GEMINI_API_KEY`). `ollamaAI`/`ollamaEmbed` exist, and the legacy `AIagent` can use them.
+
+**`agents/agent.py::AIagent`** is the stateful agent: name, goal, energy, status and step loop. It also serves as the compatibility layer for historical behaviour and the `/agent/*` endpoints. The newer endpoints (`/research`, `/plan`, `/workflow/full`, `/mcp/*`) go through the composed agents and the orchestrator. Existing routes must stay backward compatible.
+
+## Working rules (from the project log)
+
+- Work in scoped phases with stated objectives, constraints and acceptance criteria. Don't widen scope, do broad refactors or start later phases without approval.
+- Don't remove historical compatibility (legacy dict access, old config formats, old endpoints) without an explicit decision.
+- Report test results with evidence. Don't assume tests pass.
+- Treat external tools and MCP servers as untrusted by default. Autonomy is controlled, not unlimited.
