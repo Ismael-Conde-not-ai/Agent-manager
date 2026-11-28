@@ -1,11 +1,15 @@
+import asyncio
+import contextlib
 import json
 import os
+import socket
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from core.exceptions import ValidationError
+from core.exceptions import MCPCommunicationError, ValidationError
+from integrations.client import MCPClient
 from integrations.config_loader import MCPConfigLoader
 from integrations.manager import MAX_SCHEMA_DEPTH, MCPManager
 from tools.registry import ToolRegistry
@@ -149,6 +153,61 @@ class TestToolPolicy(unittest.IsolatedAsyncioTestCase):
             await self.manager.connect_server("srv", transport=Mock())
 
         self.assertEqual(self.registry.list_tools(), ["srv.ok"])
+
+
+def unused_local_url():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    return f"http://127.0.0.1:{port}/mcp"
+
+
+class TestUnreachableServer(unittest.IsolatedAsyncioTestCase):
+    """The MCP SDK reports an unreachable HTTP server as a cancellation."""
+
+    def server(self, required):
+        return {
+            "name": "http_down",
+            "transport": {"type": "streamable-http", "url": unused_local_url()},
+            "required": required,
+            "allowed_tools": ["*"],
+        }
+
+    async def connect(self, server):
+        loader = Mock()
+        loader.load_enabled_servers.return_value = [server]
+        manager = MCPManager(tool_registry=ToolRegistry())
+        return manager, await asyncio.wait_for(
+            manager.connect_configured_servers(loader), timeout=30
+        )
+
+    async def test_optional_unreachable_server_is_skipped(self):
+        manager, results = await self.connect(self.server(required=False))
+
+        self.assertEqual(results, {})
+        self.assertEqual(await manager.list_servers(), [])
+
+    async def test_required_unreachable_server_raises_communication_error(self):
+        with self.assertRaises(MCPCommunicationError) as context:
+            await self.connect(self.server(required=True))
+
+        self.assertEqual(context.exception.code, "mcp_connection_failed")
+
+    async def test_external_cancellation_still_propagates(self):
+        class HangingTransport:
+            @contextlib.asynccontextmanager
+            async def open(self):
+                await asyncio.Event().wait()
+                yield None, None
+
+        client = MCPClient("hanging")
+        task = asyncio.create_task(client.connect(transport=HangingTransport()))
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(client._connected)
 
 
 class TestRegistryDuplicates(unittest.TestCase):
