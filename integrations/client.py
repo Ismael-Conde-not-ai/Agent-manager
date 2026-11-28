@@ -5,6 +5,7 @@ from typing import Any
 from mcp import ClientSession
 
 from core.exceptions import MCPCommunicationError, ValidationError
+from core.limits import mcp_timeout_seconds
 from integrations.transports.base import MCPTransport
 from integrations.transports.stdio_transport import StdioTransport
 
@@ -68,7 +69,11 @@ class MCPClient:
             )
 
             self.session = await self.exit_stack.enter_async_context(
-                ClientSession(read_stream, write_stream)
+                ClientSession(
+                    read_stream,
+                    write_stream,
+                    read_timeout_seconds=mcp_timeout_seconds(),
+                )
             )
 
             await self.session.initialize()
@@ -119,6 +124,7 @@ class MCPClient:
         return await self.session.call_tool(
             tool_name,
             arguments=arguments or {},
+            read_timeout_seconds=mcp_timeout_seconds(),
         )
 
     def _ensure_connected(self) -> None:

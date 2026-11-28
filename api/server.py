@@ -16,6 +16,12 @@ from integrations.config_loader import MCPConfigLoader
 from core.exceptions import AgentError, PlanningError, ValidationError
 from core.logger import configure_logging, get_log_file, logger
 from api.security import get_allowed_hosts, require_api_key
+from api.limits import (
+    check_tool_arguments_size,
+    goal_param,
+    query_param,
+    rate_limit,
+)
 application = create_application()
 manager = application.manager
 orchestrator = application.orchestrator
@@ -56,6 +62,8 @@ app.add_middleware(
 )
 
 PROTECTED = [Depends(require_api_key)]
+# Routes that call an LLM, embed text or run tools.
+EXPENSIVE = [Depends(require_api_key), Depends(rate_limit)]
 
 
 def _error_status(error: AgentError) -> int:
@@ -132,7 +140,7 @@ def create_agent():
 
     return {"message":"Agent created from config"}
 
-@app.post("/agent/step", dependencies=PROTECTED)
+@app.post("/agent/step", dependencies=EXPENSIVE)
 async def run_agent_step():
 
     if not agent:
@@ -200,8 +208,8 @@ def get_logs():
             detail="Log file not found",
         ) from None
 
-@app.post("/research", dependencies=PROTECTED)
-def research(query: str):
+@app.post("/research", dependencies=EXPENSIVE)
+def research(query: str = Depends(query_param)):
     '''Research agent performs research on a given query'''
     result = research_agent.research(query)
 
@@ -211,8 +219,8 @@ def research(query: str):
         "result": result
     }
 
-@app.post("/plan", dependencies=PROTECTED)
-def create_plan(goal: str):
+@app.post("/plan", dependencies=EXPENSIVE)
+def create_plan(goal: str = Depends(goal_param)):
     '''Planner agent creates a plan based on a given goal'''
     plan_text = planner_agent.create_plan(goal)
     plan = planner_agent.parse_plan(plan_text)
@@ -232,8 +240,8 @@ def create_plan(goal: str):
         )
     }
 
-@app.post("/workflow/full", dependencies=PROTECTED)
-async def full_workflow(goal: str):
+@app.post("/workflow/full", dependencies=EXPENSIVE)
+async def full_workflow(goal: str = Depends(goal_param)):
     '''Conducts research, creates a plan, and executes it.'''
     if not agent:
         raise HTTPException(status_code=409, detail="No main agent created")
@@ -269,8 +277,8 @@ def orchestrator_status():
         "agents":manager.list_agents()
     }
 
-@app.get("/knowledge/search", dependencies=PROTECTED)
-def knowledge_search(query: str):
+@app.get("/knowledge/search", dependencies=EXPENSIVE)
+def knowledge_search(query: str = Depends(query_param)):
     '''Searches the knowledge base for relevant information based on a query'''
     if not agent:
         raise HTTPException(status_code=409, detail="No main agent created")
@@ -321,11 +329,13 @@ def list_mcp_tools():
     }
 
 
-@app.post("/mcp/tools/{tool_name}", dependencies=PROTECTED)
+@app.post("/mcp/tools/{tool_name}", dependencies=EXPENSIVE)
 async def execute_mcp_tool(
     tool_name: str,
     arguments: dict[str, Any]
 ):
+    check_tool_arguments_size(arguments)
+
     tool = manager.tool_registry.get_tool(tool_name)
 
     if tool is None:

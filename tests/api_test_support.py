@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 
 TEST_API_KEY = "test-api-key"
 os.environ["AGENT_API_KEY"] = TEST_API_KEY
+# Rate limiting is off by default in tests; tests of it enable it explicitly.
+os.environ["AGENT_RATE_LIMIT_PER_MINUTE"] = "0"
 AUTH_HEADERS = {"X-API-Key": TEST_API_KEY}
 
 

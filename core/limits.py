@@ -1,0 +1,49 @@
+"""Resource limits, read from the environment with safe defaults.
+
+    AGENT_LLM_TIMEOUT_SECONDS       Timeout for one LLM request (default 60).
+    AGENT_MCP_TIMEOUT_SECONDS       Timeout for one MCP request (default 30).
+    AGENT_MAX_INPUT_CHARS           Max length of a goal or query (default 2000).
+    AGENT_MAX_TOOL_ARGUMENT_BYTES   Max JSON size of MCP tool arguments
+                                    (default 65536).
+    AGENT_RATE_LIMIT_PER_MINUTE     Max expensive API requests per client per
+                                    minute (default 30; 0 disables the limit).
+
+Values are read on each call so a running process and tests see changes.
+"""
+
+import os
+
+
+def _positive_number(name: str, default: float, *, allow_zero=False) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if value < 0 or (value == 0 and not allow_zero):
+        return default
+    return value
+
+
+def llm_timeout_seconds() -> float:
+    return _positive_number("AGENT_LLM_TIMEOUT_SECONDS", 60)
+
+
+def mcp_timeout_seconds() -> float:
+    return _positive_number("AGENT_MCP_TIMEOUT_SECONDS", 30)
+
+
+def max_input_chars() -> int:
+    return int(_positive_number("AGENT_MAX_INPUT_CHARS", 2000))
+
+
+def max_tool_argument_bytes() -> int:
+    return int(_positive_number("AGENT_MAX_TOOL_ARGUMENT_BYTES", 65536))
+
+
+def rate_limit_per_minute() -> int:
+    return int(
+        _positive_number("AGENT_RATE_LIMIT_PER_MINUTE", 30, allow_zero=True)
+    )

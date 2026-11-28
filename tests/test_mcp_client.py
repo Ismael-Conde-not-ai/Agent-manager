@@ -3,6 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from core.limits import mcp_timeout_seconds
 from integrations.client import MCPClient
 
 
@@ -112,6 +113,7 @@ class TestMCPClient(unittest.IsolatedAsyncioTestCase):
         self.session.call_tool.assert_awaited_once_with(
             "search",
             arguments={"query": "MCP"},
+            read_timeout_seconds=mcp_timeout_seconds(),
         )
 
     async def test_operations_require_connection(self):

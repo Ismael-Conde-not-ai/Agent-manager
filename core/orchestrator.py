@@ -1,3 +1,5 @@
+import asyncio
+
 from core.contracts import (
     ErrorCategory,
     ErrorInfo,
@@ -78,10 +80,13 @@ class Orchestrator:
 
         logger.info("[ORCHESTRATOR] Starting task: %s", goal)
 
-        # These agents remain synchronous for now.
+        # Synchronous agents run in worker threads so LLM calls do not
+        # block the event loop.
         try:
             research_result = ResearchResult(
-                text=str(research_agent.research(goal))
+                text=str(
+                    await asyncio.to_thread(research_agent.research, goal)
+                )
             )
         except AgentError as error:
             return self._failed_workflow(goal, error)
@@ -116,7 +121,8 @@ class Orchestrator:
                 logger.info("[ORCHESTRATOR] Revising previous plan")
 
                 try:
-                    plan_text = planner_agent.replan(
+                    plan_text = await asyncio.to_thread(
+                        planner_agent.replan,
                         goal=goal,
                         previous_plan=previous_plan,
                         execution_results=previous_feedback,
@@ -133,7 +139,8 @@ class Orchestrator:
                 logger.info("[ORCHESTRATOR] Creating initial plan")
 
                 try:
-                    plan_text = planner_agent.create_plan(
+                    plan_text = await asyncio.to_thread(
+                        planner_agent.create_plan,
                         goal,
                         research_result,
                     )
@@ -259,9 +266,10 @@ class Orchestrator:
 
             execution_success = execution.success
 
-            # Evaluator remains synchronous.
+            # Evaluator is synchronous; run it in a worker thread.
             try:
-                evaluation = evaluator_agent.evaluate(
+                evaluation = await asyncio.to_thread(
+                    evaluator_agent.evaluate,
                     goal,
                     research_result,
                     plan,
