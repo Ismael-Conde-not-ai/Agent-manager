@@ -340,6 +340,7 @@ def list_mcp_tools():
                 "tool_name": tool.get("tool_name"),
                 "description": tool.get("description", ""),
                 "input_schema": tool.get("input_schema", {}),
+                "idempotent": tool.get("idempotent", False),
                 "available": manager.mcp_manager.is_server_available(
                     tool.get("server_name")
                 ),

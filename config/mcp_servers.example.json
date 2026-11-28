@@ -8,7 +8,8 @@
             ],
             "enabled": true,
             "required": false,
-            "allowed_tools": ["add_numbers", "greet"]
+            "allowed_tools": ["add_numbers", "greet"],
+            "idempotent_tools": ["add_numbers", "greet"]
         },
         {
             "name": "http_test_server",
@@ -18,7 +19,8 @@
             },
             "enabled": true,
             "required": false,
-            "allowed_tools": ["add_numbers", "greet"]
+            "allowed_tools": ["add_numbers", "greet"],
+            "idempotent_tools": ["add_numbers", "greet"]
         }
     ]
 }

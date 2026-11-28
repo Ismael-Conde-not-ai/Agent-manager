@@ -15,7 +15,8 @@ class ToolRegistry:
         server_name,
         tool_name,
         description="",
-        input_schema=None
+        input_schema=None,
+        idempotent=False,
     ):
         if name in self.tools:
             raise ValueError(f"Tool '{name}' is already registered")
@@ -25,7 +26,9 @@ class ToolRegistry:
             "server_name": server_name,
             "tool_name": tool_name,
             "description": description,
-            "input_schema": input_schema or {}
+            "input_schema": input_schema or {},
+            # Safe to repeat: calling it twice has the same effect as once.
+            "idempotent": bool(idempotent),
         }
 
     def get_tool(self, name):

@@ -1,6 +1,9 @@
 
 from typing import Any
 
+from mcp.shared.exceptions import MCPError
+from mcp.types import REQUEST_TIMEOUT
+
 from integrations.argument_validator import MCPArgumentValidator, MCPToolExecutionError
 from integrations.manager import MCPManager
 from core.exceptions import (
@@ -10,6 +13,21 @@ from core.exceptions import (
 )
 from core.contracts import ErrorCategory, ErrorInfo
 from tools.registry import ToolRegistry
+
+# Whether repeating a failed MCP call is safe, by error code. A call that
+# may have reached the server (a timeout or a connection lost mid-call) is
+# only retryable for tools marked idempotent in config, because a timed-out
+# call keeps running on the server.
+_NEVER_SENT = {"mcp_not_connected", "mcp_session_expired"}
+_MAYBE_EXECUTED = {"mcp_timeout", "mcp_connection_lost"}
+
+
+def is_retryable(code: str, idempotent: bool) -> bool:
+    if code in _NEVER_SENT:
+        return True
+    if code in _MAYBE_EXECUTED:
+        return idempotent
+    return False
 
 
 class ToolExecutionService:
@@ -74,19 +92,40 @@ class ToolExecutionService:
                 arguments=tool_arguments,
                 input_schema=tool.get("input_schema", {})
             )
+            idempotent = bool(tool.get("idempotent", False))
+            details = {"tool_name": tool_name, "idempotent": idempotent}
             try:
                 result = await self.mcp_manager.call_tool(
                     server_name=tool["server_name"],
                     tool_name=tool["tool_name"],
                     arguments=tool_arguments,
                 )
-            except MCPCommunicationError:
+            except MCPCommunicationError as error:
+                error.retryable = is_retryable(error.code, idempotent)
+                error.details = {**error.details, **details}
                 raise
+            except MCPError as error:
+                if error.error.code == REQUEST_TIMEOUT:
+                    raise MCPToolExecutionError(
+                        f"MCP tool '{tool_name}' timed out.",
+                        code="mcp_timeout",
+                        details=details,
+                        retryable=is_retryable("mcp_timeout", idempotent),
+                        cause=error,
+                    ) from error
+                raise MCPToolExecutionError(
+                    f"Failed to execute MCP tool '{tool_name}'.",
+                    code="mcp_call_failed",
+                    details=details,
+                    retryable=False,
+                    cause=error,
+                ) from error
             except Exception as error:
                 raise MCPToolExecutionError(
                     f"Failed to execute MCP tool '{tool_name}'.",
                     code="mcp_call_failed",
-                    details={"tool_name": tool_name},
+                    details=details,
+                    retryable=False,
                     cause=error,
                 ) from error
 

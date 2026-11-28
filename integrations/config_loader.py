@@ -106,6 +106,15 @@ class MCPConfigLoader:
                 f"Server '{name}': allowed_tools must be a list of tool names"
             )
 
+        idempotent_tools = server.get("idempotent_tools", [])
+
+        if not isinstance(idempotent_tools, list) or not all(
+            isinstance(tool, str) and tool.strip() for tool in idempotent_tools
+        ):
+            raise ValueError(
+                f"Server '{name}': idempotent_tools must be a list of tool names"
+            )
+
         transport = server.get("transport")
 
         # Backward compatibility:

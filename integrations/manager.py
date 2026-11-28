@@ -45,6 +45,7 @@ class MCPManager:
         self.clients: dict[str, MCPClient] = {}
         self.tool_registry = tool_registry
         self._allowed_tools: dict[str, list | None] = {}
+        self._idempotent_tools: dict[str, set[str]] = {}
         self._reconnect_tasks: dict[str, asyncio.Task] = {}
 
     async def connect_server(
@@ -56,11 +57,14 @@ class MCPManager:
         cwd=None,
         transport=None,
         allowed_tools=None,
+        idempotent_tools=None,
     ):
         """Connect a server and register its tools.
 
         allowed_tools: None registers every tool (trusted code path);
         a list registers only the named tools, and ["*"] registers all.
+        idempotent_tools: tools that are safe to call twice, so a timed-out
+        or interrupted call may be retried.
         """
         if not isinstance(server_name, str) or not SERVER_NAME_PATTERN.fullmatch(
             server_name
@@ -89,6 +93,7 @@ class MCPManager:
 
         self.clients[server_name] = client
         self._allowed_tools[server_name] = allowed_tools
+        self._idempotent_tools[server_name] = set(idempotent_tools or [])
 
         try:
             tools = await client.list_tools()
@@ -138,6 +143,7 @@ class MCPManager:
                         transport=transport,
                         # Configured servers expose no tools unless listed.
                         allowed_tools=server_config.get("allowed_tools", []),
+                        idempotent_tools=server_config.get("idempotent_tools", []),
                     )
                 except Exception as error:
                     if required:
@@ -226,6 +232,7 @@ class MCPManager:
                 tool_name=tool_name,
                 description=tool.get("description", ""),
                 input_schema=input_schema,
+                idempotent=tool_name in self._idempotent_tools.get(server_name, set()),
             )
 
     @staticmethod

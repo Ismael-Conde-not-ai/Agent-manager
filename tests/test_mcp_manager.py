@@ -68,6 +68,7 @@ class TestMCPManager(unittest.IsolatedAsyncioTestCase):
                     "b": {"type": "integer"},
                 },
             },
+            idempotent=False,
         )
 
     async def test_duplicate_server_is_rejected(self):
