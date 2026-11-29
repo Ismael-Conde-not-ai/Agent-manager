@@ -126,6 +126,15 @@ class MCPConfigLoader:
                 f"Server '{name}': connect_timeout_seconds must be a positive number"
             )
 
+        for limit_name in ("max_concurrent_calls", "max_result_bytes"):
+            limit = server.get(limit_name)
+            if limit is not None and (
+                isinstance(limit, bool) or not isinstance(limit, int) or limit < 1
+            ):
+                raise ValueError(
+                    f"Server '{name}': {limit_name} must be a positive integer"
+                )
+
         transport = server.get("transport")
 
         # Backward compatibility:

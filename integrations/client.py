@@ -10,7 +10,11 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CONNECTION_CLOSED, INVALID_REQUEST, REQUEST_TIMEOUT
 
 from core.exceptions import MCPCommunicationError, ValidationError
-from core.limits import mcp_connect_timeout_seconds, mcp_timeout_seconds
+from core.limits import (
+    mcp_connect_timeout_seconds,
+    mcp_max_concurrent_calls,
+    mcp_timeout_seconds,
+)
 from core.logger import logger
 from integrations.transports.base import MCPTransport
 from integrations.transports.stdio_transport import StdioTransport
@@ -39,6 +43,18 @@ def _finish_in_background(task: asyncio.Task) -> None:
             finished.exception()  # Mark any exception as retrieved.
 
     task.add_done_callback(done)
+
+
+async def wait_for_background_cleanups(timeout=CLOSE_TIMEOUT_SECONDS) -> None:
+    """Wait for failed-connect cleanups, cancelling any still running."""
+    pending = {task for task in _background_cleanups if not task.done()}
+    if not pending:
+        return
+    _, still_running = await asyncio.wait(pending, timeout=timeout)
+    for task in still_running:
+        task.cancel()
+    if still_running:
+        await asyncio.wait(still_running)
 
 # Errors that mean the server could not be reached or the link broke, as
 # opposed to a server that answered but failed to initialise.
@@ -97,6 +113,9 @@ class MCPClient:
         self.connection_error: BaseException | None = None
         # Called with this client when an established connection is lost.
         self.on_lost = None
+        # Calls allowed in flight at once; None uses AGENT_MCP_MAX_CONCURRENT_CALLS.
+        self.max_concurrent_calls: int | None = None
+        self._call_slots: asyncio.Semaphore | None = None
 
     @property
     def is_connected(self) -> bool:
@@ -355,13 +374,37 @@ class MCPClient:
         if not tool_name or not tool_name.strip():
             raise ValidationError("Tool name cannot be empty.")
 
-        return await self._request(
-            self.session.call_tool(
-                tool_name,
-                arguments=arguments or {},
-                read_timeout_seconds=mcp_timeout_seconds(),
+        slots = self._slots()
+        timeout = mcp_timeout_seconds()
+        try:
+            await asyncio.wait_for(slots.acquire(), timeout=timeout)
+        except TimeoutError:
+            raise MCPCommunicationError(
+                f"MCP server '{self.server_name}' is busy: no free call slot "
+                f"within {timeout:g} s.",
+                code="mcp_busy",
+                details={
+                    "server_name": self.server_name,
+                    "max_concurrent_calls": self._slot_limit,
+                },
+                retryable=True,
+            ) from None
+        try:
+            return await self._request(
+                self.session.call_tool(
+                    tool_name,
+                    arguments=arguments or {},
+                    read_timeout_seconds=timeout,
+                )
             )
-        )
+        finally:
+            slots.release()
+
+    def _slots(self) -> asyncio.Semaphore:
+        if self._call_slots is None:
+            self._slot_limit = self.max_concurrent_calls or mcp_max_concurrent_calls()
+            self._call_slots = asyncio.Semaphore(self._slot_limit)
+        return self._call_slots
 
     async def _request(self, request):
         """Await a session request and detect a lost connection.

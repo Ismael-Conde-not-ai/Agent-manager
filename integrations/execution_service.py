@@ -1,4 +1,5 @@
 
+import json
 from typing import Any
 
 from mcp.shared.exceptions import MCPError
@@ -12,13 +13,14 @@ from core.exceptions import (
     ValidationError,
 )
 from core.contracts import ErrorCategory, ErrorInfo
+from core.limits import mcp_max_result_bytes
 from tools.registry import ToolRegistry
 
 # Whether repeating a failed MCP call is safe, by error code. A call that
 # may have reached the server (a timeout or a connection lost mid-call) is
 # only retryable for tools marked idempotent in config, because a timed-out
 # call keeps running on the server.
-_NEVER_SENT = {"mcp_not_connected", "mcp_session_expired"}
+_NEVER_SENT = {"mcp_not_connected", "mcp_session_expired", "mcp_busy"}
 _MAYBE_EXECUTED = {"mcp_timeout", "mcp_connection_lost"}
 
 
@@ -129,12 +131,34 @@ class ToolExecutionService:
                     cause=error,
                 ) from error
 
-            return self._normalize_mcp_result(result)
+            normalized = self._normalize_mcp_result(result)
+            self._check_result_size(tool_name, tool["server_name"], normalized)
+            return normalized
 
         raise ValidationError(
             f"Unsupported tool type: {tool_type}",
             code="unsupported_tool_type",
         )
+
+    def _result_limit(self, server_name):
+        limit_for = getattr(self.mcp_manager, "result_limit", None)
+        limit = limit_for(server_name) if callable(limit_for) else None
+        return limit if isinstance(limit, int) and limit > 0 else mcp_max_result_bytes()
+
+    def _check_result_size(self, tool_name, server_name, normalized):
+        size = len(
+            json.dumps(normalized.get("result"), default=str).encode("utf-8")
+        )
+        limit = self._result_limit(server_name)
+        if size > limit:
+            raise MCPToolExecutionError(
+                f"MCP tool '{tool_name}' returned {size} bytes; the limit is "
+                f"{limit}.",
+                code="mcp_result_too_large",
+                details={"tool_name": tool_name, "size": size, "limit": limit},
+                # The tool already ran; repeating it would not help.
+                retryable=False,
+            )
 
     @staticmethod
     def _normalize_mcp_result(result):

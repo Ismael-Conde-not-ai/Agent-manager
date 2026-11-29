@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from core.exceptions import MCPCommunicationError
 from core.limits import mcp_connect_timeout_seconds
-from integrations.client import MCPClient
+from integrations.client import MCPClient, wait_for_background_cleanups
 from integrations.config_loader import MCPConfigLoader
 from integrations.execution_service import ToolExecutionService
 from integrations.manager import MCPManager
@@ -39,6 +39,10 @@ class HangingTransport:
 
 
 class TestConnectTimeout(unittest.IsolatedAsyncioTestCase):
+
+    async def asyncTearDown(self):
+        # Failed connects finish cleaning up in the background.
+        await wait_for_background_cleanups(timeout=30)
 
     def test_default_is_60_seconds(self):
         with patch.dict(os.environ, {}, clear=True):

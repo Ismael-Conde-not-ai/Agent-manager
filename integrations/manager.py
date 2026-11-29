@@ -4,7 +4,7 @@ import json
 import re
 from typing import Any  # noqa: F401
 
-from integrations.client import MCPClient
+from integrations.client import MCPClient, wait_for_background_cleanups
 from integrations.config_loader import SERVER_NAME_PATTERN
 from integrations.transport_factory import MCPTransportFactory
 from core.exceptions import (
@@ -12,6 +12,7 @@ from core.exceptions import (
     ValidationError,
 )
 from core.limits import (
+    mcp_max_result_bytes,
     mcp_reconnect_initial_delay,
     mcp_reconnect_max_attempts,
     mcp_reconnect_max_delay,
@@ -47,6 +48,7 @@ class MCPManager:
         self._allowed_tools: dict[str, list | None] = {}
         self._idempotent_tools: dict[str, set[str]] = {}
         self._connect_timeouts: dict[str, float | None] = {}
+        self._max_result_bytes: dict[str, int | None] = {}
         self._reconnect_tasks: dict[str, asyncio.Task] = {}
 
     async def connect_server(
@@ -60,6 +62,8 @@ class MCPManager:
         allowed_tools=None,
         idempotent_tools=None,
         connect_timeout=None,
+        max_concurrent_calls=None,
+        max_result_bytes=None,
     ):
         """Connect a server and register its tools.
 
@@ -69,6 +73,8 @@ class MCPManager:
         or interrupted call may be retried.
         connect_timeout: seconds to start and initialise the server; None
         uses AGENT_MCP_CONNECT_TIMEOUT_SECONDS. Kept for reconnects.
+        max_concurrent_calls, max_result_bytes: per-server limits; None uses
+        AGENT_MCP_MAX_CONCURRENT_CALLS and AGENT_MCP_MAX_RESULT_BYTES.
         """
         if not isinstance(server_name, str) or not SERVER_NAME_PATTERN.fullmatch(
             server_name
@@ -84,6 +90,7 @@ class MCPManager:
             )
 
         client = MCPClient(server_name)
+        client.max_concurrent_calls = max_concurrent_calls
 
         if transport is not None:
             await client.connect(
@@ -102,6 +109,7 @@ class MCPManager:
         self._allowed_tools[server_name] = allowed_tools
         self._idempotent_tools[server_name] = set(idempotent_tools or [])
         self._connect_timeouts[server_name] = connect_timeout
+        self._max_result_bytes[server_name] = max_result_bytes
 
         try:
             tools = await client.list_tools()
@@ -153,6 +161,8 @@ class MCPManager:
                         allowed_tools=server_config.get("allowed_tools", []),
                         idempotent_tools=server_config.get("idempotent_tools", []),
                         connect_timeout=server_config.get("connect_timeout_seconds"),
+                        max_concurrent_calls=server_config.get("max_concurrent_calls"),
+                        max_result_bytes=server_config.get("max_result_bytes"),
                     )
                 except Exception as error:
                     if required:
@@ -276,6 +286,10 @@ class MCPManager:
             }
             for name, client in self.clients.items()
         ]
+
+    def result_limit(self, server_name):
+        """Largest result in bytes accepted from this server."""
+        return self._max_result_bytes.get(server_name) or mcp_max_result_bytes()
 
     def is_server_available(self, server_name):
         client = self.clients.get(server_name)
@@ -412,6 +426,10 @@ class MCPManager:
             finally:
                 self.clients.pop(server_name, None)
                 self._unregister_tools(server_name)
+
+        # Servers whose connect failed may still be shutting down; finish
+        # that too so no process or pipe outlives the manager.
+        await wait_for_background_cleanups()
 
         if errors:
             raise ExceptionGroup(
