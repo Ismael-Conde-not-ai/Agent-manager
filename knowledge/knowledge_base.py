@@ -189,6 +189,10 @@ class KnowledgeBase:
         chunks = self.chunk_text(content)
         total_chunks = len(chunks)
 
+        # Drop whatever the store holds for this source first, so a shorter
+        # new version never leaves old chunks behind.
+        self.vector_store.delete_by_source(file_name)
+
         for index, chunk in enumerate(chunks):
             document_id = f"{file_name}_chunk_{index}"
 
@@ -236,48 +240,72 @@ class KnowledgeBase:
         """
         return self.document_sync.sync()
 
-    def get_document_status(self, source):
+    def get_document_status(self, source, summary=None):
+        """Compare one source's registry entry with what the store holds."""
+        if summary is None:
+            summary, _ = self.vector_store.get_index_summary()
+        stored = summary.get(source, {"chunks": 0, "hashes": set()})
+        actual_chunks = stored["chunks"]
 
         registry_document = self.registry.get(source)
 
         if registry_document is None:
             return {
                 "exists_in_registry": False,
-                "exists_in_vector_store": False,
+                "exists_in_vector_store": actual_chunks > 0,
+                "actual_chunks": actual_chunks,
                 "consistent": False
             }
 
         expected_chunks = registry_document.get("chunk_count", 0)
-        actual_chunks = self.vector_store.get_chunk_count(source)
+        # Every stored chunk must come from the registered version.
+        hash_matches = stored["hashes"] <= {registry_document.get("file_hash")}
 
         # An empty document is registered with 0 chunks and is consistent.
-        consistent = expected_chunks == actual_chunks
+        consistent = expected_chunks == actual_chunks and hash_matches
 
         return {
             "exists_in_registry": True,
             "exists_in_vector_store": actual_chunks > 0,
             "expected_chunks": expected_chunks,
             "actual_chunks": actual_chunks,
+            "hash_matches": hash_matches,
             "consistent": consistent
         }
 
     def check_consistency(self):
         """
-        Check the consistency of all documents in the registry against the vector store.
-        Returns a list of documents that are inconsistent or missing.
+        Compare the registry with what the vector store actually holds.
+
+        Reports registered documents whose chunks are missing, extra or from
+        another version, and orphans: chunks in the store for a source the
+        registry does not know. Chunks with no source at all are reported
+        once under source None.
         """
+        summary, unlabeled = self.vector_store.get_index_summary()
         inconsistencies = []
 
-        sources = self.registry.documents.keys()
+        sources = sorted(set(self.registry.documents) | set(summary))
 
         for source in sources:
-            status = self.get_document_status(source)
+            status = self.get_document_status(source, summary)
 
             if not status["consistent"]:
+                status["orphan"] = not status["exists_in_registry"]
                 inconsistencies.append({
                     "source": source,
                     "status": status
                 })
+
+        if unlabeled:
+            inconsistencies.append({
+                "source": None,
+                "status": {
+                    "orphan": True,
+                    "unlabeled_chunk_ids": unlabeled,
+                    "consistent": False,
+                },
+            })
         return inconsistencies
 
     def repair_document(self, source):
@@ -324,8 +352,15 @@ class KnowledgeBase:
         repaired = []
 
         for item in inconsistencies:
-            source = item["source"]
-            result = self.repair_document(source)
-            repaired.append(result)
+            repaired.append(self.repair_item(item))
 
         return repaired
+
+    def repair_item(self, item):
+        """Repair one entry from check_consistency."""
+        if item["source"] is None:
+            ids = item["status"]["unlabeled_chunk_ids"]
+            self.vector_store.delete_ids(ids)
+            self.events.add_event("REPAIR", None, {"deleted_chunks": len(ids)})
+            return {"source": None, "action": "deleted", "success": True}
+        return self.repair_document(item["source"])

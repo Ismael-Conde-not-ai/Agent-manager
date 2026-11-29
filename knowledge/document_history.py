@@ -1,7 +1,5 @@
-import json
-import os
-
 from core.storage import atomic_write_json, project_path
+from knowledge.bookkeeping import load_json_or_quarantine
 from datetime import datetime
 
 
@@ -16,15 +14,8 @@ class DocumentHistory:
         self.load()
 
     def load(self):
-        if not os.path.exists(self.path):                
-            self.history = {}
-            return
-
-        try:
-            with open(self.path, "r", encoding="utf-8") as file:
-                self.history = json.load(file)
-        except Exception:
-            self.history = {}
+        """Load from the JSON file; a damaged file is quarantined."""
+        self.history = load_json_or_quarantine(self.path, dict, "document_history.json")
 
     def save(self):
         """Atomically save to the JSON file."""
@@ -36,6 +27,10 @@ class DocumentHistory:
             self.history[source] = []
 
         versions = self.history[source]
+
+        # Re-indexing unchanged content is not a new version.
+        if versions and versions[-1].get("file_hash") == file_hash:
+            return versions[-1]
 
         version_number = len(versions) + 1
 

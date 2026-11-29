@@ -1,7 +1,5 @@
-import json
-import os
-
 from core.storage import atomic_write_json, project_path
+from knowledge.bookkeeping import load_json_or_quarantine
 
 
 class DocumentRegistry:
@@ -13,18 +11,8 @@ class DocumentRegistry:
         self.load()
 
     def load(self):
-        """
-        Load the document registry from a JSON file.
-        """
-        if not os.path.exists(self.path):
-            self.documents = {}
-            return
-
-        try:
-            with open(self.path, "r", encoding="utf-8") as file:
-                self.documents = json.load(file)
-        except (json.JSONDecodeError, OSError):
-            self.documents = {}
+        """Load from the JSON file; a damaged file is quarantined."""
+        self.documents = load_json_or_quarantine(self.path, dict, "document_registry.json")
 
     def save(self):
         """Atomically save to the JSON file."""

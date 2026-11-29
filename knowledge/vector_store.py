@@ -94,6 +94,32 @@ class VectorStore:
 
         return sources
 
+    def get_index_summary(self):
+        """What the store actually holds, per source.
+
+        Returns ({source: {"chunks": n, "hashes": {file_hash, ...}}},
+        unlabeled_ids) where unlabeled_ids are chunks without a source.
+        """
+        results = self.collection.get(include=["metadatas"])
+        summary = {}
+        unlabeled = []
+        for chunk_id, metadata in zip(
+            results.get("ids", []), results.get("metadatas", [])
+        ):
+            source = (metadata or {}).get("source")
+            if not source:
+                unlabeled.append(chunk_id)
+                continue
+            entry = summary.setdefault(source, {"chunks": 0, "hashes": set()})
+            entry["chunks"] += 1
+            entry["hashes"].add((metadata or {}).get("file_hash"))
+        return summary, unlabeled
+
+    def delete_ids(self, ids):
+        """Delete chunks by id."""
+        if ids:
+            self.collection.delete(ids=list(ids))
+
     def get_document_hash(self, source):
         """
         Get the hash of a document by its source.

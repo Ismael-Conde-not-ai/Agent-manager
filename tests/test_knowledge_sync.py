@@ -108,7 +108,8 @@ class TestConsistency(KnowledgeTestCase):
     def test_unknown_document_status(self):
         self.assertEqual(
             self.kb.get_document_status("nope.txt"),
-            {"exists_in_registry": False, "exists_in_vector_store": False, "consistent": False},
+            {"exists_in_registry": False, "exists_in_vector_store": False,
+             "actual_chunks": 0, "consistent": False},
         )
 
 

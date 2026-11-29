@@ -48,11 +48,11 @@ class DocumentSync:
 
         skipped_sources = {item["source"] for item in skipped}
         for item in inconsistencies:
-            source = item["source"]
-            if source in skipped_sources:
+            if item["source"] in skipped_sources:
                 continue
-            result = self.knowledge_base.repair_document(source)
-            repaired.append(result)
+            # Orphan chunks of deleted files are removed; orphans whose file
+            # still exists (registry lost) are indexed again.
+            repaired.append(self.knowledge_base.repair_item(item))
 
         # Return a summary of the synchronization process
 

@@ -1,8 +1,10 @@
-import json
-import os
-
 from core.storage import atomic_write_json, project_path
+from knowledge.bookkeeping import load_json_or_quarantine
 from datetime import datetime
+
+
+# Most events kept in knowledge_events.json.
+MAX_EVENTS = 1000
 
 
 class DocumentEvents:
@@ -18,26 +20,8 @@ class DocumentEvents:
         self.load()
 
     def load(self):
-
-        if not os.path.exists(self.path):
-
-            self.events = []
-
-            return
-
-        try:
-
-            with open(
-                self.path,
-                "r",
-                encoding="utf-8"
-            ) as file:
-
-                self.events = json.load(file)
-
-        except Exception:
-
-            self.events = []
+        """Load from the JSON file; a damaged file is quarantined."""
+        self.events = load_json_or_quarantine(self.path, list, "knowledge_events.json")
 
     def save(self):
         """Atomically save to the JSON file."""
@@ -58,6 +42,8 @@ class DocumentEvents:
         }
 
         self.events.append(event)
+        # Keep the newest MAX_EVENTS; older ones are dropped.
+        del self.events[:-MAX_EVENTS]
 
         self.save()
 
