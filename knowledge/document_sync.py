@@ -4,12 +4,14 @@ class DocumentSync:
 
     def sync(self):
 
-        documents = (
-            self.knowledge_base.document_loader.load_documents()
+        documents, skipped = (
+            self.knowledge_base.document_loader.load_documents_with_errors()
         )
+        # A file that exists but could not be read keeps its previous index,
+        # so it is not treated as deleted.
         current_sources = {
             document["file_name"] for document in documents
-        }
+        } | {item["source"] for item in skipped}
 
         indexed_sources = set(self.knowledge_base.registry.documents.keys())
 
@@ -44,8 +46,11 @@ class DocumentSync:
 
         repaired = []
 
+        skipped_sources = {item["source"] for item in skipped}
         for item in inconsistencies:
             source = item["source"]
+            if source in skipped_sources:
+                continue
             result = self.knowledge_base.repair_document(source)
             repaired.append(result)
 
@@ -55,6 +60,7 @@ class DocumentSync:
             "added": added,
             "updated": updated,
             "deleted": deleted,
-            "repaired": repaired
+            "repaired": repaired,
+            "skipped": skipped,
         }
         

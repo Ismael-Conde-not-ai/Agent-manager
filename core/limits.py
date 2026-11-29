@@ -14,6 +14,8 @@
                                     a server's max_concurrent_calls overrides it.
     AGENT_MCP_MAX_RESULT_BYTES      Largest MCP tool result accepted (default
                                     5 MB); a server's max_result_bytes overrides it.
+    AGENT_RAG_MAX_DOCUMENT_BYTES    Largest knowledge document indexed
+                                    (default 1 MB); larger files are skipped.
     AGENT_MCP_RECONNECT_MAX_ATTEMPTS  Reconnect attempts after a server is lost
                                     (default 20; 0 disables reconnecting).
     AGENT_MCP_RECONNECT_INITIAL_DELAY_SECONDS  First retry delay (default 1).
@@ -65,6 +67,10 @@ def mcp_max_concurrent_calls() -> int:
 
 def mcp_max_result_bytes() -> int:
     return int(_positive_number("AGENT_MCP_MAX_RESULT_BYTES", 5 * 1024 * 1024))
+
+
+def rag_max_document_bytes() -> int:
+    return int(_positive_number("AGENT_RAG_MAX_DOCUMENT_BYTES", 1024 * 1024))
 
 
 def mcp_reconnect_max_attempts() -> int:

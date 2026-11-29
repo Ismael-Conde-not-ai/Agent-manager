@@ -3,7 +3,7 @@ import os
 from knowledge.context_builder import ContextBuilder
 from knowledge.document_events import DocumentEvents
 from knowledge.document_history import DocumentHistory
-from knowledge.document_loader import DocumentLoader
+from knowledge.document_loader import DocumentLoader, DocumentLoadError
 from knowledge.document_registry import DocumentRegistry
 from knowledge.document_sync import DocumentSync
 from knowledge.vector_store import VectorStore
@@ -204,21 +204,23 @@ class KnowledgeBase:
                 metadata
             )
 
-            self.registry.set(file_name, {
-                "source": file_name,
-                "file_hash": base_metadata["file_hash"],
-                "category": base_metadata["category"],
-                "chunk_count": total_chunks
-            })
+        # Recorded once, after every chunk is stored, so the registry never
+        # claims chunks that are not there yet. An empty file has 0 chunks.
+        self.registry.set(file_name, {
+            "source": file_name,
+            "file_hash": base_metadata["file_hash"],
+            "category": base_metadata["category"],
+            "chunk_count": total_chunks
+        })
 
-            self.events.add_event(
-                "INDEX",
-                file_name,
-                {
-                    "file_hash": base_metadata["file_hash"],
-                    "chunk_count": total_chunks,
-                }
-            )
+        self.events.add_event(
+            "INDEX",
+            file_name,
+            {
+                "file_hash": base_metadata["file_hash"],
+                "chunk_count": total_chunks,
+            }
+        )
 
         # Add the document version to the history
         self.history.add_version(
@@ -248,10 +250,8 @@ class KnowledgeBase:
         expected_chunks = registry_document.get("chunk_count", 0)
         actual_chunks = self.vector_store.get_chunk_count(source)
 
-        consistent = (
-            expected_chunks == actual_chunks 
-            and actual_chunks > 0
-            )
+        # An empty document is registered with 0 chunks and is consistent.
+        consistent = expected_chunks == actual_chunks
 
         return {
             "exists_in_registry": True,
@@ -285,7 +285,17 @@ class KnowledgeBase:
         Repair a single document in the vector store by reloading it from the file system.
         If the document does not exist in the file system, it will be deleted from the vector store.
         """
-        document = self.document_loader.load_document(source)
+        try:
+            document = self.document_loader.load_document(source)
+        except DocumentLoadError as error:
+            # Keep the previous index: the problem may be temporary (for
+            # example a file locked by an editor).
+            return {
+                "source": source,
+                "action": "skipped",
+                "success": False,
+                "reason": error.reason,
+            }
 
         if document is None:
             self.delete_document(source)
