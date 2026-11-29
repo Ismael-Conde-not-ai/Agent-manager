@@ -29,8 +29,11 @@ class DocumentSync:
             if existing is None:
                 self.knowledge_base.index_document(document)
                 added.append(source)
-            #modified
-            elif new_hash != existing.get("file_hash"):
+            #modified (content, or its category in the category map)
+            elif (
+                new_hash != existing.get("file_hash")
+                or document["metadata"]["category"] != existing.get("category")
+            ):
                 self.knowledge_base.delete_document(source)
                 self.knowledge_base.index_document(document)
                 updated.append(source)

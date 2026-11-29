@@ -5,6 +5,7 @@ from pathlib import Path
 from api.api_client import geminiAI, ollamaAI
 from core.contracts import Plan
 from core.logger import logger
+from core.prompting import UNTRUSTED_DATA_RULE, untrusted
 from core.storage import atomic_write_json, project_path
 from knowledge.knowledge_base import KnowledgeBase
 from memory.memory_context_builder import MemoryContextBuilder
@@ -175,12 +176,14 @@ class AIagent:
         You are an advanced AI agent.
         Use recent experience to guide your decision.
 
+        {UNTRUSTED_DATA_RULE}
+
         Your goal:
-        {self.goal}
+        {untrusted("goal", self.goal)}
 
-        {context}
+        {untrusted("knowledge_base", context)}
 
-        {memory_context}
+        {untrusted("memory", memory_context)}
 
         Available tools:
         {", ".join(self.tool_registry.list_tools())}
@@ -345,15 +348,17 @@ class AIagent:
         prompt = f"""
             You are an advanced AI agent.
 
+            {UNTRUSTED_DATA_RULE}
+
             Your goal:
-            {self.goal}
+            {untrusted("goal", self.goal)}
 
             Current planned step:
-            {step}
+            {untrusted("planned_step", step)}
 
-            {context}
+            {untrusted("knowledge_base", context)}
 
-            {memory_context}
+            {untrusted("memory", memory_context)}
 
             Available tools:
             {", ".join(self.tool_registry.list_tools())}
@@ -442,14 +447,16 @@ class AIagent:
         prompt = f"""
         You are an intelligent AI agent.
 
+        {UNTRUSTED_DATA_RULE}
+
         Your goal:
-        {self.goal}
+        {untrusted("goal", self.goal)}
 
         Last action:
-        {last_memory}
+        {untrusted("last_action", last_memory)}
 
         Relevant knowledge:
-        {context}
+        {untrusted("knowledge_base", context)}
 
         Instructions:
         - Analyze if the action was effective

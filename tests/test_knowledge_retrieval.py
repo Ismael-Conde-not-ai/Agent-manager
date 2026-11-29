@@ -22,7 +22,7 @@ class TestLoader(KnowledgeTestCase):
     def test_loads_only_txt_files_with_metadata(self):
         self.write("notes.md", "not a text document")
 
-        documents = DocumentLoader(str(self.docs)).load_documents()
+        documents = DocumentLoader(str(self.docs), str(self.categories_path)).load_documents()
 
         names = sorted(d["file_name"] for d in documents)
         self.assertEqual(names, ["ai_notes.txt", "planning.txt", "tools.txt"])

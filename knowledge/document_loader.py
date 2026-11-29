@@ -1,5 +1,7 @@
 import hashlib
+import json
 import os
+import re
 
 from core.limits import rag_max_document_bytes
 from core.logger import logger
@@ -15,13 +17,56 @@ class DocumentLoadError(Exception):
         self.reason = reason
 
 
+DEFAULT_CATEGORY = "general"
+_CATEGORY_PATTERN = re.compile(r"[a-z0-9_-]{1,32}")
+
+
+def load_categories(path):
+    """Read the file-name -> category map.
+
+    The file looks like {"categories": {"planning.txt": "planning"}}.
+    A missing file means every document is "general"; a malformed one
+    raises ValueError naming the problem.
+    """
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as file:
+            data = json.load(file)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError(f"{path}: not valid JSON ({type(error).__name__})") from None
+
+    categories = data.get("categories") if isinstance(data, dict) else None
+    if not isinstance(categories, dict):
+        raise ValueError(f"{path}: 'categories' must be an object")
+    for file_name, category in categories.items():
+        if not isinstance(category, str) or not _CATEGORY_PATTERN.fullmatch(category):
+            raise ValueError(
+                f"{path}: category for '{file_name}' must be 1-32 characters "
+                "of a-z, 0-9, _ or -"
+            )
+    return dict(categories)
+
+
 class DocumentLoader:
-    def __init__(self, folder=None):
+    def __init__(self, folder=None, categories_path=None):
+        """
+        folder: the documents folder (default knowledge/documents).
+        categories_path: the category map (default
+        config/knowledge_categories.json), read on each load so edits apply
+        on the next sync.
+        """
         self.folder = (
             folder
             if folder is not None
             else project_path("knowledge", "documents")
         )
+        self.categories_path = (
+            categories_path
+            if categories_path is not None
+            else project_path("config", "knowledge_categories.json")
+        )
+        self._categories = None
 
     def load_documents(self):
         '''
@@ -41,6 +86,8 @@ class DocumentLoader:
         '''
         documents = []
         skipped = []
+        # Re-read the category map once per load.
+        self._categories = load_categories(self.categories_path)
 
         try:
             file_names = sorted(os.listdir(self.folder))
@@ -62,15 +109,12 @@ class DocumentLoader:
 
     def get_category(self, file_name):
         '''
-        Determine the category of the document based on its file name.
+        The document's category from the category map; "general" when the
+        file is not listed.
         '''
-        if "planning" in file_name.lower():
-            return "planning"
-        if "ai" in file_name.lower():
-            return "ai"
-        if "tool" in file_name.lower():
-            return "tool"
-        return "general"
+        if self._categories is None:
+            self._categories = load_categories(self.categories_path)
+        return self._categories.get(file_name, DEFAULT_CATEGORY)
 
     def load_document(self, file_name):
         """
@@ -80,9 +124,16 @@ class DocumentLoader:
         """
         path = os.path.join(self.folder, file_name)
 
-        if not os.path.isfile(path):
+        # Only plain names of files directly in the folder: nothing like
+        # "../secret.txt" or "sub/doc.txt".
+        folder = os.path.abspath(self.folder)
+        if os.path.dirname(os.path.abspath(path)) != folder:
             return None
         if not file_name.endswith(".txt"):
+            return None
+        if os.path.islink(path):
+            raise DocumentLoadError(file_name, "symbolic links are not indexed")
+        if not os.path.isfile(path):
             return None
 
         limit = rag_max_document_bytes()

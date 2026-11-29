@@ -41,12 +41,15 @@ class KnowledgeBase:
         history=None,
         events=None,
         vector_store=None,
+        categories_path=None,
     ):
         """
         folder: the documents folder (default knowledge/documents).
         data_dir: where the registry, history, events and Chroma store live
         (default data/, or AGENT_DATA_DIR). Tests pass a temp dir here. Each store can also be
         passed in directly.
+        categories_path: the file-name -> category map (default
+        config/knowledge_categories.json).
         """
         self.folder = (
             folder
@@ -60,7 +63,7 @@ class KnowledgeBase:
             return os.path.join(data_dir, *parts)
 
         self.context_builder = ContextBuilder()
-        self.document_loader = DocumentLoader(self.folder)
+        self.document_loader = DocumentLoader(self.folder, categories_path)
         self.registry = (
             registry
             if registry is not None
