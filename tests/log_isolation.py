@@ -13,3 +13,5 @@ os.environ.setdefault("AGENT_LOG_FILE", os.path.join(LOG_DIR, "agent.log"))
 os.environ.setdefault(
     "AGENT_DATA_DIR", tempfile.mkdtemp(prefix="agent_manager_test_data_")
 )
+# The startup knowledge sync is off in tests; tests of it enable it.
+os.environ.setdefault("AGENT_RAG_SYNC_ON_STARTUP", "0")

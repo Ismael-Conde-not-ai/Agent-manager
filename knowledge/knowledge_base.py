@@ -1,4 +1,7 @@
+import functools
 import os
+import threading
+from datetime import datetime
 
 from knowledge.context_builder import ContextBuilder
 from knowledge.document_events import DocumentEvents
@@ -8,6 +11,17 @@ from knowledge.document_registry import DocumentRegistry
 from knowledge.document_sync import DocumentSync
 from knowledge.vector_store import VectorStore
 from core.storage import data_path as default_data_path, project_path
+
+
+def _locked(method):
+    """Run a method that changes the index under the knowledge base lock."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
 
 
 class KnowledgeBase:
@@ -67,6 +81,11 @@ class KnowledgeBase:
             if events is not None
             else DocumentEvents(data_path("knowledge_events.json"))
         )
+        # One writer at a time: sync, updates and repairs share this lock
+        # (re-entrant, since sync calls the others).
+        self._lock = threading.RLock()
+        self.syncing = False
+        self.last_sync = None
 
     def close(self):
         """Release the vector store (needed before deleting its folder)."""
@@ -156,6 +175,7 @@ class KnowledgeBase:
         results = self.search(query, limit, max_distance)
         return self.context_builder.build_context(results, max_characters)
 
+    @_locked
     def delete_document(self, source):
         """
         Delete a document from the vector store by its source file name.
@@ -164,6 +184,7 @@ class KnowledgeBase:
         self.registry.delete(source)
         self.events.add_event("DELETE", source)
 
+    @_locked
     def update_document(self, file_name):
         """
         Update a document in the vector store by reloading it from the file system.
@@ -178,6 +199,7 @@ class KnowledgeBase:
         self.index_document(document)
         return True
 
+    @_locked
     def index_document(self, document):
         """
         Index a single document in the vector store.
@@ -233,12 +255,42 @@ class KnowledgeBase:
             total_chunks
         )
 
+    @_locked
     def sync(self):
         """
         Synchronize the documents in the vector store with the documents in the folder.
         This will add new documents, update modified documents, and delete removed documents.
         """
-        return self.document_sync.sync()
+        self.syncing = True
+        try:
+            result = self.document_sync.sync()
+        except Exception as error:
+            self.last_sync = {
+                "finished_at": datetime.now().astimezone().isoformat(),
+                "success": False,
+                "error": type(error).__name__,
+            }
+            raise
+        finally:
+            self.syncing = False
+        self.last_sync = {
+            "finished_at": datetime.now().astimezone().isoformat(),
+            "success": True,
+            "result": result,
+        }
+        return result
+
+    def status(self):
+        """Index size, the last sync and the current consistency report."""
+        summary, unlabeled = self.vector_store.get_index_summary()
+        return {
+            "documents": len(self.registry.documents),
+            "chunks": sum(entry["chunks"] for entry in summary.values())
+            + len(unlabeled),
+            "syncing": self.syncing,
+            "last_sync": self.last_sync,
+            "inconsistencies": self.check_consistency(),
+        }
 
     def get_document_status(self, source, summary=None):
         """Compare one source's registry entry with what the store holds."""
@@ -308,6 +360,7 @@ class KnowledgeBase:
             })
         return inconsistencies
 
+    @_locked
     def repair_document(self, source):
         """
         Repair a single document in the vector store by reloading it from the file system.
@@ -343,6 +396,7 @@ class KnowledgeBase:
             "success": True
         }
 
+    @_locked
     def repair_inconsistencies(self):
         """
         Repair all inconsistent documents in the vector store.
@@ -356,6 +410,7 @@ class KnowledgeBase:
 
         return repaired
 
+    @_locked
     def repair_item(self, item):
         """Repair one entry from check_consistency."""
         if item["source"] is None:

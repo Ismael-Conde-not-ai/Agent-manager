@@ -16,6 +16,8 @@
                                     5 MB); a server's max_result_bytes overrides it.
     AGENT_RAG_MAX_DOCUMENT_BYTES    Largest knowledge document indexed
                                     (default 1 MB); larger files are skipped.
+    AGENT_RAG_SYNC_ON_STARTUP       Sync the knowledge base when the API starts
+                                    (default on; 0/false/no/off disables).
     AGENT_MCP_RECONNECT_MAX_ATTEMPTS  Reconnect attempts after a server is lost
                                     (default 20; 0 disables reconnecting).
     AGENT_MCP_RECONNECT_INITIAL_DELAY_SECONDS  First retry delay (default 1).
@@ -71,6 +73,11 @@ def mcp_max_result_bytes() -> int:
 
 def rag_max_document_bytes() -> int:
     return int(_positive_number("AGENT_RAG_MAX_DOCUMENT_BYTES", 1024 * 1024))
+
+
+def rag_sync_on_startup() -> bool:
+    raw = os.environ.get("AGENT_RAG_SYNC_ON_STARTUP", "")
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
 
 
 def mcp_reconnect_max_attempts() -> int:

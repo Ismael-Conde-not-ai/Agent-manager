@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -10,12 +11,15 @@ from core.config_loader import load_agent_config
 from core.composition import create_application
 from integrations.argument_validator import MCPArgumentValidationError
 from integrations.config_loader import MCPConfigLoader
+from core.contracts import ErrorCategory
 from core.exceptions import (
     AgentError,
+    InternalAgentError,
     MCPCommunicationError,
     PlanningError,
     ValidationError,
 )
+from core.limits import rag_sync_on_startup
 from core.logger import configure_logging, get_log_file, logger
 from api.security import get_allowed_hosts, require_api_key
 from api.limits import (
@@ -35,14 +39,42 @@ planner_agent = application.planner_agent
 executor_agent = application.executor_agent
 evaluator_agent = application.evaluator_agent
 
+# How long shutdown waits for a startup knowledge sync still running.
+STARTUP_SYNC_SHUTDOWN_WAIT_SECONDS = 10
+
+
+def _startup_knowledge_sync():
+    """Sync the knowledge base; a failure is logged, never raised."""
+    try:
+        result = application.knowledge_base.sync()
+    except Exception as error:  # noqa: BLE001
+        logger.warning(
+            "[API] Startup knowledge sync failed: %s", type(error).__name__,
+            exc_info=error,
+        )
+        return
+    logger.info(
+        "[API] Knowledge sync: %d added, %d updated, %d deleted, "
+        "%d repaired, %d skipped",
+        *(len(result[key]) for key in ("added", "updated", "deleted", "repaired", "skipped")),
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Connects configured MCP servers on startup
-    and closes all connections on shutdown.
+    Syncs the knowledge base in the background and connects configured MCP
+    servers on startup; closes all connections on shutdown.
     """
 
     configure_logging()
+
+    # In a worker thread, so the API serves requests meanwhile.
+    startup_sync = (
+        asyncio.create_task(asyncio.to_thread(_startup_knowledge_sync))
+        if rag_sync_on_startup()
+        else None
+    )
 
     try:
         config_loader = MCPConfigLoader()
@@ -62,6 +94,10 @@ async def lifespan(app: FastAPI):
             logger.warning(
                 "[API] Some MCP servers did not close cleanly: %s",
                 type(error).__name__,
+            )
+        if startup_sync is not None and not startup_sync.done():
+            await asyncio.wait(
+                {startup_sync}, timeout=STARTUP_SYNC_SHUTDOWN_WAIT_SECONDS
             )
 
 
@@ -304,6 +340,30 @@ def knowledge_search(query: str = Depends(query_param)):
         "query": query,
         "results": results
     }
+
+@app.post("/knowledge/sync", dependencies=EXPENSIVE)
+async def knowledge_sync():
+    '''Syncs the knowledge base with the documents folder.'''
+    knowledge_base = application.knowledge_base
+    if knowledge_base.syncing:
+        raise HTTPException(
+            status_code=409, detail="A knowledge sync is already running."
+        )
+    try:
+        return await asyncio.to_thread(knowledge_base.sync)
+    except Exception as error:
+        raise InternalAgentError(
+            "Knowledge sync failed.",
+            code="knowledge_sync_failed",
+            category=ErrorCategory.RESEARCH,
+            cause=error,
+        ) from error
+
+
+@app.get("/knowledge/status", dependencies=PROTECTED)
+async def knowledge_status():
+    '''Index size, the last sync and the consistency report.'''
+    return await asyncio.to_thread(application.knowledge_base.status)
 
 # ==========================================
 # MCP ENDPOINTS
