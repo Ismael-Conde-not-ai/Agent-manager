@@ -83,10 +83,15 @@ class Orchestrator:
         # Synchronous agents run in worker threads so LLM calls do not
         # block the event loop.
         try:
-            research_result = ResearchResult(
-                text=str(
-                    await asyncio.to_thread(research_agent.research, goal)
-                )
+            research_value = await asyncio.to_thread(
+                research_agent.research, goal
+            )
+            # ResearchAgent returns a ResearchResult with its sources; other
+            # research agents may return plain text.
+            research_result = (
+                research_value
+                if isinstance(research_value, ResearchResult)
+                else ResearchResult(text=str(research_value))
             )
         except AgentError as error:
             return self._failed_workflow(goal, error)

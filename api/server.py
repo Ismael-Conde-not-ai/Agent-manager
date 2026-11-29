@@ -268,7 +268,8 @@ def research(query: str = Depends(query_param)):
     return{
         "agent": research_agent.name,
         "query": query,
-        "result": result
+        "result": str(result),
+        "sources": list(getattr(result, "sources", [])),
     }
 
 @app.post("/plan", dependencies=EXPENSIVE)

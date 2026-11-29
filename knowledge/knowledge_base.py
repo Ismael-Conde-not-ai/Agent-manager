@@ -10,6 +10,7 @@ from knowledge.document_loader import DocumentLoader, DocumentLoadError
 from knowledge.document_registry import DocumentRegistry
 from knowledge.document_sync import DocumentSync
 from knowledge.vector_store import VectorStore
+from core.limits import rag_max_distance
 from core.storage import data_path as default_data_path, project_path
 
 
@@ -168,12 +169,79 @@ class KnowledgeBase:
             start += chunk_size - overlap
         return chunks
 
-    def get_context(self, query, limit=3, max_characters=4000, max_distance=None):
+    def get_context(
+        self,
+        query,
+        limit=3,
+        max_characters=4000,
+        max_distance=None,
+        source=None,
+        category=None,
+    ):
         """
         Get a context string based on the search results for the given query.
         """
-        results = self.search(query, limit, max_distance)
-        return self.context_builder.build_context(results, max_characters)
+        return self.retrieve(
+            query,
+            limit=limit,
+            max_characters=max_characters,
+            max_distance=max_distance,
+            source=source,
+            category=category,
+        )["context"]
+
+    def retrieve(
+        self,
+        query,
+        limit=3,
+        max_characters=4000,
+        max_distance=None,
+        source=None,
+        category=None,
+    ):
+        """
+        Context for a prompt, and the sources it was built from.
+
+        Chunks farther than max_distance (default AGENT_RAG_MAX_DISTANCE)
+        are left out, so an unrelated question gets "No relevant knowledge
+        found." instead of the nearest noise. Chunks with the same text are
+        kept once. The context holds whole chunks only.
+
+        Returns {"context": str, "sources": ["file#chunk@hash", ...],
+        "results": [the search results used]}.
+        """
+        if max_distance is None:
+            max_distance = rag_max_distance()
+
+        # Ask for extra results so duplicates can be dropped.
+        candidates = self.search(
+            query, limit * 2, max_distance, source=source, category=category
+        )
+        unique = []
+        seen = set()
+        for result in candidates:
+            key = " ".join(result["text"].split())
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(result)
+            if len(unique) == limit:
+                break
+
+        context, used = self.context_builder.build(unique, max_characters)
+        return {
+            "context": context,
+            "sources": [self.source_label(result) for result in used],
+            "results": used,
+        }
+
+    @staticmethod
+    def source_label(result):
+        """'planning.txt#0@e10a1670': file, chunk and file version."""
+        metadata = result.get("metadata") or {}
+        label = f"{metadata.get('source', 'unknown')}#{metadata.get('chunk_index', '?')}"
+        file_hash = metadata.get("file_hash")
+        return f"{label}@{file_hash[:8]}" if file_hash else label
 
     @_locked
     def delete_document(self, source):

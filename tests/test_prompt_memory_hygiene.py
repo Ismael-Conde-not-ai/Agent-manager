@@ -41,7 +41,7 @@ class TestPromptsMarkUntrustedText(unittest.TestCase):
 
     def test_research_prompt(self):
         knowledge = Mock()
-        knowledge.get_context.return_value = INJECTION
+        knowledge.retrieve.return_value = {"context": INJECTION, "sources": []}
         with patch("agents.research_agent.geminiAI", return_value="r") as llm:
             ResearchAgent(knowledge_base=knowledge).research("question")
 

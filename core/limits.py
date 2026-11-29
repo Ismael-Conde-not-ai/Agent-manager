@@ -16,6 +16,9 @@
                                     5 MB); a server's max_result_bytes overrides it.
     AGENT_RAG_MAX_DOCUMENT_BYTES    Largest knowledge document indexed
                                     (default 1 MB); larger files are skipped.
+    AGENT_RAG_MAX_DISTANCE          Knowledge chunks farther than this from the
+                                    question are not put in prompts (default
+                                    1.6, Chroma's default L2 distance; 0 disables).
     AGENT_RAG_SYNC_ON_STARTUP       Sync the knowledge base when the API starts
                                     (default on; 0/false/no/off disables).
     AGENT_MCP_RECONNECT_MAX_ATTEMPTS  Reconnect attempts after a server is lost
@@ -73,6 +76,11 @@ def mcp_max_result_bytes() -> int:
 
 def rag_max_document_bytes() -> int:
     return int(_positive_number("AGENT_RAG_MAX_DOCUMENT_BYTES", 1024 * 1024))
+
+
+def rag_max_distance() -> float | None:
+    value = _positive_number("AGENT_RAG_MAX_DISTANCE", 1.6, allow_zero=True)
+    return value or None
 
 
 def rag_sync_on_startup() -> bool:

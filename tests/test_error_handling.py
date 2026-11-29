@@ -67,7 +67,7 @@ class TestAgentErrors(unittest.IsolatedAsyncioTestCase):
 
     def test_research_retrieval_error_is_classified(self):
         knowledge = Mock()
-        knowledge.get_context.side_effect = RuntimeError("database detail")
+        knowledge.retrieve.side_effect = RuntimeError("database detail")
 
         with self.assertRaises(InternalAgentError) as raised:
             ResearchAgent(knowledge_base=knowledge).research("question")

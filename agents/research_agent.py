@@ -1,5 +1,5 @@
 from api.api_client import geminiAI  #, geminiEmbed, ollamaAI, ollamaEmbed
-from core.contracts import ErrorCategory
+from core.contracts import ErrorCategory, ResearchResult
 from core.exceptions import InternalAgentError
 from core.prompting import UNTRUSTED_DATA_RULE, untrusted
 from knowledge.knowledge_base import KnowledgeBase
@@ -21,9 +21,16 @@ class ResearchAgent:
     def research(self, query):
         """
         Perform research based on the given query using AI models.
+
+        Returns a ResearchResult: str() of it is the answer text, and
+        .sources names the knowledge chunks given to the model.
         """
         try:
-            context = self.knowledge.get_context(query, limit=3)
+            retrieved = self.knowledge.retrieve(
+                query, limit=3, max_characters=2000
+            )
+            context = retrieved["context"]
+            sources = list(retrieved["sources"])
         except Exception as error:
             raise InternalAgentError(
                 "Knowledge retrieval failed.",
@@ -42,7 +49,7 @@ class ResearchAgent:
         {untrusted("research_question", query)}
 
         Relevant knowledge:
-        {untrusted("knowledge_base", context[:2000])}
+        {untrusted("knowledge_base", context)}
 
         Instructions:
         - Analyze the provided knowledge.
@@ -70,4 +77,4 @@ class ResearchAgent:
                 cause=error,
             ) from error
 
-        return response
+        return ResearchResult(text=response, sources=sources)
