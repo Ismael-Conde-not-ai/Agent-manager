@@ -12,8 +12,21 @@ class VectorStore:
     def __init__(self, path=None, collection_name="agent_knowledge"):
         if path is None:
             path = project_path("data", "vector_db")
-        self.client = chromadb.PersistentClient(path=path)
-        self.collection = self.client.get_or_create_collection(name=collection_name)
+        self.path = path
+        self.collection_name = collection_name
+        # Chroma is opened on first use: opening it writes to its files,
+        # so building the application must not touch the store.
+        self.client = None
+        self._collection = None
+
+    @property
+    def collection(self):
+        if self._collection is None:
+            self.client = chromadb.PersistentClient(path=self.path)
+            self._collection = self.client.get_or_create_collection(
+                name=self.collection_name
+            )
+        return self._collection
 
     def add_document(self, document_id, text, metadata=None):
         """
@@ -118,4 +131,4 @@ class VectorStore:
         if self.client is not None:
             self.client.close()
             self.client = None
-            self.collection = None
+        self._collection = None

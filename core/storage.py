@@ -14,6 +14,16 @@ def project_path(*parts) -> str:
     return str(PROJECT_ROOT.joinpath(*parts))
 
 
+def data_path(*parts) -> str:
+    """A path under the runtime data directory.
+
+    That is data/ in the project, or AGENT_DATA_DIR when set (tests point
+    it at a temp dir). Used by the knowledge stores.
+    """
+    root = os.environ.get("AGENT_DATA_DIR") or project_path("data")
+    return os.path.join(root, *parts)
+
+
 def atomic_write_json(path, data, *, indent=4, ensure_ascii=False) -> None:
     """Write JSON so the file is either the old or the new version.
 

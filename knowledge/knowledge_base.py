@@ -1,4 +1,4 @@
-#import os
+import os
 
 from knowledge.context_builder import ContextBuilder
 from knowledge.document_events import DocumentEvents
@@ -7,7 +7,7 @@ from knowledge.document_loader import DocumentLoader
 from knowledge.document_registry import DocumentRegistry
 from knowledge.document_sync import DocumentSync
 from knowledge.vector_store import VectorStore
-from core.storage import project_path
+from core.storage import data_path as default_data_path, project_path
 
 
 class KnowledgeBase:
@@ -17,22 +17,61 @@ class KnowledgeBase:
     store for efficient retrieval.
     '''
     
-    def __init__(self, folder=None):
+    def __init__(
+        self,
+        folder=None,
+        data_dir=None,
+        *,
+        registry=None,
+        history=None,
+        events=None,
+        vector_store=None,
+    ):
+        """
+        folder: the documents folder (default knowledge/documents).
+        data_dir: where the registry, history, events and Chroma store live
+        (default data/, or AGENT_DATA_DIR). Tests pass a temp dir here. Each store can also be
+        passed in directly.
+        """
         self.folder = (
             folder
             if folder is not None
             else project_path("knowledge", "documents")
         )
+
+        def data_path(*parts):
+            if data_dir is None:
+                return default_data_path(*parts)
+            return os.path.join(data_dir, *parts)
+
         self.context_builder = ContextBuilder()
         self.document_loader = DocumentLoader(self.folder)
-        self.registry = DocumentRegistry()
+        self.registry = (
+            registry
+            if registry is not None
+            else DocumentRegistry(data_path("document_registry.json"))
+        )
         self.document_sync = DocumentSync(self)
-        self.vector_store = VectorStore()
-        self.history = DocumentHistory()
-        self.events = DocumentEvents()
+        self.vector_store = (
+            vector_store
+            if vector_store is not None
+            else VectorStore(path=data_path("vector_db"))
+        )
+        self.history = (
+            history
+            if history is not None
+            else DocumentHistory(data_path("document_history.json"))
+        )
+        self.events = (
+            events
+            if events is not None
+            else DocumentEvents(data_path("knowledge_events.json"))
+        )
 
-        #self.load_documents()
-        
+    def close(self):
+        """Release the vector store (needed before deleting its folder)."""
+        self.vector_store.close()
+
 
     def load_documents(self):
         '''
