@@ -1,0 +1,24 @@
+{
+    "related": [
+        {"question": "How do AI agents plan?", "source": "planning.txt"},
+        {"question": "What is agent planning?", "source": "planning.txt"},
+        {"question": "How do agents revise their plans after execution?", "source": "planning.txt"},
+        {"question": "How does a planner decide the order of tools?", "source": "planning.txt"},
+        {"question": "What are tools?", "source": "tools.txt"},
+        {"question": "How do tools help agents complete goals?", "source": "tools.txt"},
+        {"question": "Can tools process data or interact with systems?", "source": "tools.txt"},
+        {"question": "What are the key pillars of AI agents?", "source": "ai_notes.txt"},
+        {"question": "How does an agent restore its energy?", "source": "ai_notes.txt"},
+        {"question": "What is retrieval augmented generation?", "source": "ai_notes.txt"},
+        {"question": "How do agents use memory?", "source": "ai_notes.txt"},
+        {"question": "What steps does the agent workflow follow?", "source": "ai_notes.txt"}
+    ],
+    "unrelated": [
+        "recipe for chocolate cake",
+        "What is quantum teleportation?",
+        "Who won the 1998 world cup?",
+        "how to change a car tire",
+        "capital of France",
+        "best hiking trails in Colorado"
+    ]
+}
