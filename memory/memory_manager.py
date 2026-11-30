@@ -1,29 +1,34 @@
 from memory.experience_memory import ExperienceMemory
 from memory.persistent_memory import PersistentMemory
 from memory.working_memory import WorkingMemory
-from core.storage import project_path
+import os
+
+from core.storage import data_path
 
 
 class MemoryManager:
     """
     A class that manages different types of memory: working, persistent, and experience.
     """
-    def __init__(self, persistent=None, experience=None):
+    def __init__(self, persistent=None, experience=None, data_dir=None):
+        """
+        persistent, experience: the stores to use. Defaults live in data_dir,
+        or in data/ (AGENT_DATA_DIR when set). Tests pass a temp data_dir.
+        """
+        def path(name):
+            return os.path.join(data_dir, name) if data_dir else data_path(name)
+
         self.working = WorkingMemory()
         self.persistent =  (
             persistent
             if persistent is not None
-            else PersistentMemory(
-                path=project_path("data", "agent_persistent_memory.json")
-            )
+            else PersistentMemory(path=path("agent_persistent_memory.json"))
         )
         self.experience = (
             experience
             if experience is not None
-            else ExperienceMemory(
-                path=project_path("data", "agent_experience_memory.json")
-            )
-        )      
+            else ExperienceMemory(path=path("agent_experience_memory.json"))
+        )
 
     def remember(self, content):
         """

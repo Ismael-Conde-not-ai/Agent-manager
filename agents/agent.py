@@ -6,7 +6,7 @@ from api.api_client import geminiAI, ollamaAI
 from core.contracts import Plan
 from core.logger import logger
 from core.prompting import UNTRUSTED_DATA_RULE, untrusted
-from core.storage import atomic_write_json, project_path
+from core.storage import atomic_write_json, data_path
 from knowledge.knowledge_base import KnowledgeBase
 from memory.memory_context_builder import MemoryContextBuilder
 from memory.memory_manager import MemoryManager
@@ -36,8 +36,14 @@ class AIagent:
         planner_agent=None,
         executor_agent=None,
         orchestrator=None,
+        memory_path=None,
     ):
         self.name: str = name
+        # Where long-term memory is saved (default under data/, or
+        # AGENT_DATA_DIR when set).
+        self.memory_path = (
+            memory_path if memory_path is not None else data_path("memory.json")
+        )
         self.goal: str = goal
         self.energy: int = initial_energy
         self.status: str = initial_status
@@ -299,7 +305,7 @@ class AIagent:
         """
         Loads long term memory from memory.json to memory attribute.
         """
-        memory_path = Path(project_path("data", "memory.json"))
+        memory_path = Path(self.memory_path)
         try:
             with memory_path.open("r", encoding="utf-8") as file:
                 data = json.load(file)
@@ -314,7 +320,7 @@ class AIagent:
         Only long term memory is saved, short term memory is not saved.
         """
         atomic_write_json(
-            project_path("data", "memory.json"),
+            self.memory_path,
             {"long_term": self.long_term_memory},
             indent=2,
         )

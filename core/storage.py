@@ -18,7 +18,7 @@ def data_path(*parts) -> str:
     """A path under the runtime data directory.
 
     That is data/ in the project, or AGENT_DATA_DIR when set (tests point
-    it at a temp dir). Used by the knowledge stores.
+    it at a temp dir). Used by the knowledge and memory stores.
     """
     root = os.environ.get("AGENT_DATA_DIR") or project_path("data")
     return os.path.join(root, *parts)
