@@ -98,11 +98,15 @@ class AIagent:
                         "description": "Legacy tool execution",
                     },
                     self,
+                    # Recorded once below, together with the reflection.
+                    record_experience=False,
                 )
             )
             success = result.success
             result_text = result.result if success else result.error.message
+            source = result.source
         else:
+            source = "local"
             try:
                 result_text = self.tool_registry.execute(toolName, self)
                 success = True
@@ -152,6 +156,8 @@ class AIagent:
             "success": success,
             "energy": self.energy,
             "lesson": reflection,
+            "source": source,
+            "agent": str(self.name),
         }
 
         if not success:

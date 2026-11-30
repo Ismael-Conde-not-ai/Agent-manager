@@ -1,4 +1,5 @@
 import asyncio
+from uuid import uuid4
 
 from core.contracts import (
     ErrorCategory,
@@ -17,6 +18,7 @@ from core.exceptions import (
     ValidationError,
 )
 from core.logger import logger
+from core.workflow_context import workflow_scope
 
 
 class Orchestrator:
@@ -49,6 +51,13 @@ class Orchestrator:
         }
 
     async def run(self, goal, agent, max_retries=1):
+        """Run the workflow under a new workflow id (see WorkflowResult)."""
+        workflow_id = uuid4().hex
+        with workflow_scope(workflow_id):
+            result = await self._run(goal, agent, max_retries)
+        return result.model_copy(update={"workflow_id": workflow_id})
+
+    async def _run(self, goal, agent, max_retries=1):
         agents = self.agents
         if not any(agents.values()) and self.manager is not None:
             agents = {

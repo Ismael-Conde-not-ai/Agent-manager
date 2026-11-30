@@ -264,6 +264,8 @@ class WorkflowAttempt(ContractModel):
 class WorkflowResult(ContractModel):
     success: bool
     goal: str
+    # Also recorded on each experience the run saves (traceability).
+    workflow_id: str | None = None
     research: ResearchResult | None = None
     attempts: list[WorkflowAttempt] = Field(default_factory=list)
     final_plan: Plan | None = None

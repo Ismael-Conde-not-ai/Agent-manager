@@ -8,6 +8,7 @@ from core.contracts import (
     ToolResult,
 )
 from core.logger import logger
+from core.workflow_context import current_workflow_id
 from core.exceptions import AgentError, ToolExecutionError
 
 # Tool output is stored as a short excerpt: replaying full raw output
@@ -33,7 +34,7 @@ class ExecutorAgent:
         self.tool_execution_service = tool_execution_service
         self.results = []
 
-    async def execute_step(self, step, agent, goal=None):
+    async def execute_step(self, step, agent, goal=None, record_experience=True):
         """
         Executes one local or MCP tool and records its outcome.
 
@@ -138,7 +139,9 @@ class ExecutorAgent:
                 error=wrapped.to_error_info(),
             )
 
-        self._record_experience(agent, action, execution_result, goal)
+        # The legacy AIagent records the step itself, with its lesson.
+        if record_experience:
+            self._record_experience(agent, action, execution_result, goal)
 
         return execution_result
 
@@ -173,6 +176,14 @@ class ExecutorAgent:
 
             if hasattr(agent, "energy"):
                 experience["energy"] = agent.energy
+
+            # Traceability: which agent and which workflow made it.
+            agent_name = getattr(agent, "name", None)
+            if isinstance(agent_name, str):
+                experience["agent"] = agent_name
+            workflow_id = current_workflow_id()
+            if workflow_id:
+                experience["workflow_id"] = workflow_id
 
             if not execution_result["success"]:
                 error = execution_result.get("error")

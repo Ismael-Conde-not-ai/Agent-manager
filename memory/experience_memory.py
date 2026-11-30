@@ -9,6 +9,63 @@ from core.storage import atomic_write_json, data_path, quarantine_file
 
 # Oldest experiences are dropped beyond this many entries.
 DEFAULT_MAX_EXPERIENCES = 1000
+# Longest result, error or lesson stored; longer text is cut.
+MAX_FIELD_CHARS = 500
+
+# The fields an experience may have, and the longest goal/action/id kept.
+_TEXT_FIELDS = ("result", "error", "lesson")
+_ALLOWED_FIELDS = {
+    "goal", "action", "success", "result", "error", "lesson",
+    "energy", "source", "agent", "workflow_id",
+}
+_SHORT_LIMITS = {"goal": 2000, "action": 200, "agent": 100, "workflow_id": 100}
+
+
+def _cut(text, limit):
+    text = str(text)
+    return text if len(text) <= limit else text[:limit] + " [truncated]"
+
+
+def validate_experience(experience):
+    """Return a checked copy of an experience, or raise ValueError.
+
+    `action` (non-empty text) and `success` (a bool) are required. Unknown
+    fields are refused. result, error and lesson are cut to
+    MAX_FIELD_CHARS; `source` is "local" or "mcp".
+    """
+    if not isinstance(experience, dict):
+        raise TypeError("Experience must be a dictionary")
+    unknown = set(experience) - _ALLOWED_FIELDS
+    if unknown:
+        raise ValueError(f"Unknown experience fields: {sorted(unknown)}")
+
+    entry = {}
+    action = experience.get("action")
+    if not isinstance(action, str) or not action.strip():
+        raise ValueError("Experience 'action' must be non-empty text")
+    if not isinstance(experience.get("success"), bool):
+        raise ValueError("Experience 'success' must be true or false")
+
+    for key, value in experience.items():
+        if value is None:
+            continue
+        if key in _TEXT_FIELDS:
+            entry[key] = _cut(value, MAX_FIELD_CHARS)
+        elif key in _SHORT_LIMITS:
+            if not isinstance(value, str):
+                raise ValueError(f"Experience '{key}' must be text")
+            entry[key] = _cut(value, _SHORT_LIMITS[key])
+        elif key == "energy":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError("Experience 'energy' must be a number")
+            entry[key] = value
+        elif key == "source":
+            if value not in ("local", "mcp"):
+                raise ValueError("Experience 'source' must be 'local' or 'mcp'")
+            entry[key] = value
+        else:
+            entry[key] = value
+    return entry
 
 
 class ExperienceMemory:
@@ -68,10 +125,7 @@ class ExperienceMemory:
         Records a new experience in the memory.
         Each experience is stored as a dictionary with a unique ID and timestamp.
         """
-        if not isinstance(experience, dict):
-            raise TypeError("Experience must be a dictionary")
-
-        entry = experience.copy()
+        entry = validate_experience(experience)
         entry["id"] = str(uuid4())
         entry["created_at"] = datetime.datetime.now(datetime.UTC).isoformat()
         self.experiences.append(entry)

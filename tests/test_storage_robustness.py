@@ -92,7 +92,7 @@ class TestExperienceCap(StorageTestCase):
         memory = ExperienceMemory(path=str(path), max_experiences=3)
 
         for index in range(5):
-            memory.record({"goal": f"g{index}", "action": "work"})
+            memory.record({"goal": f"g{index}", "action": "work", "success": True})
 
         goals = [item["goal"] for item in ExperienceMemory(path=str(path)).get_all()]
         self.assertEqual(goals, ["g2", "g3", "g4"])
