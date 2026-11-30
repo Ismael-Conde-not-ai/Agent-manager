@@ -19,6 +19,8 @@ from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from core.workflow_context import current_request_id, current_workflow_id
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LOG_FILE = PROJECT_ROOT / "logs" / "agent.log"
 MAX_LOG_BYTES = 1_000_000
@@ -58,6 +60,17 @@ def _utc_time(record: logging.LogRecord) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
+class ContextFilter(logging.Filter):
+    """Stamp each record with the current request and workflow ids."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if getattr(record, "request_id", None) is None:
+            record.request_id = current_request_id()
+        if getattr(record, "workflow_id", None) is None:
+            record.workflow_id = current_workflow_id()
+        return True
+
+
 class TextFormatter(logging.Formatter):
     """One readable entry per record; tracebacks indented under it."""
 
@@ -65,8 +78,8 @@ class TextFormatter(logging.Formatter):
         message = record.getMessage()
         line = (
             f"{_utc_time(record)} {record.levelname} {source_name(record)} "
-            f"[req={getattr(record, 'request_id', '-')} "
-            f"wf={getattr(record, 'workflow_id', '-')}] {message}"
+            f"[req={getattr(record, 'request_id', None) or '-'} "
+            f"wf={getattr(record, 'workflow_id', None) or '-'}] {message}"
         )
         details = []
         if record.exc_info:
@@ -102,6 +115,13 @@ def make_formatter() -> logging.Formatter:
     return TextFormatter()
 
 
+def prepare_handler(handler: logging.Handler) -> logging.Handler:
+    """Give a handler the configured format and the request/workflow ids."""
+    handler.setFormatter(make_formatter())
+    handler.addFilter(ContextFilter())
+    return handler
+
+
 def configure_logging() -> Path:
     """Attach a rotating file handler to the root and uvicorn loggers once."""
     global _file_handler
@@ -117,7 +137,7 @@ def configure_logging() -> Path:
         backupCount=LOG_BACKUP_COUNT,
         encoding="utf-8",
     )
-    handler.setFormatter(make_formatter())
+    prepare_handler(handler)
 
     root = logging.getLogger()
     root.addHandler(handler)
