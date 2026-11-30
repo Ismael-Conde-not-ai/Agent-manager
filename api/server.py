@@ -1,8 +1,9 @@
 import asyncio
+import json
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
@@ -389,6 +390,116 @@ async def knowledge_sync():
 async def knowledge_status():
     '''Index size, the last sync and the consistency report.'''
     return await asyncio.to_thread(application.knowledge_base.status)
+
+# ==========================================
+# MEMORY ENDPOINTS
+# ==========================================
+
+# Largest JSON value accepted for one persistent memory key.
+MAX_PERSISTENT_VALUE_BYTES = 10_000
+PERSISTENT_KEY = Path(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
+
+
+def _experience_filters(goal, action, source, success, agent, workflow_id):
+    return {
+        "goal": goal,
+        "action": action,
+        "source": source,
+        "success": success,
+        "agent": agent,
+        "workflow_id": workflow_id,
+    }
+
+
+@app.get("/memory/experiences", dependencies=PROTECTED)
+def list_experiences(
+    goal: str | None = Query(None, max_length=2000),
+    action: str | None = Query(None, max_length=200),
+    source: Literal["local", "mcp"] | None = None,
+    success: bool | None = None,
+    agent: str | None = Query(None, max_length=100),
+    workflow_id: str | None = Query(None, max_length=100),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
+    '''Stored experiences matching the filters, newest first.'''
+    total, experiences = application.memory_manager.list_experiences(
+        limit=limit,
+        offset=offset,
+        **_experience_filters(goal, action, source, success, agent, workflow_id),
+    )
+    return {"total": total, "experiences": experiences}
+
+
+@app.delete("/memory/experiences/{experience_id}", dependencies=PROTECTED)
+def delete_experience(experience_id: str = Path(max_length=100)):
+    '''Deletes one experience, for example a poisoned lesson.'''
+    if not application.memory_manager.delete_experience(experience_id):
+        raise HTTPException(status_code=404, detail="Experience not found.")
+    logger.info("[MEMORY] Experience %s deleted through the API", experience_id)
+    return {"deleted": 1}
+
+
+@app.delete("/memory/experiences", dependencies=PROTECTED)
+def delete_experiences(
+    goal: str | None = Query(None, max_length=2000),
+    action: str | None = Query(None, max_length=200),
+    source: Literal["local", "mcp"] | None = None,
+    success: bool | None = None,
+    agent: str | None = Query(None, max_length=100),
+    workflow_id: str | None = Query(None, max_length=100),
+):
+    '''Deletes every experience matching all filters (at least one).'''
+    filters = _experience_filters(goal, action, source, success, agent, workflow_id)
+    if all(value is None for value in filters.values()):
+        raise HTTPException(
+            status_code=422, detail="Give at least one filter to delete by."
+        )
+    deleted = application.memory_manager.delete_experiences(**filters)
+    logger.info(
+        "[MEMORY] %d experiences deleted through the API (filters: %s)",
+        deleted, sorted(k for k, v in filters.items() if v is not None),
+    )
+    return {"deleted": deleted}
+
+
+@app.get("/memory/persistent", dependencies=PROTECTED)
+def list_persistent_memories():
+    '''All persistent memory keys and values.'''
+    return {"memories": application.memory_manager.get_persistent_memories()}
+
+
+@app.get("/memory/persistent/{key}", dependencies=PROTECTED)
+def get_persistent_memory(key: str = PERSISTENT_KEY):
+    memories = application.memory_manager.get_persistent_memories()
+    if key not in memories:
+        raise HTTPException(status_code=404, detail="Memory key not found.")
+    return {"key": key, "value": memories[key]}
+
+
+@app.put("/memory/persistent/{key}", dependencies=PROTECTED)
+def put_persistent_memory(
+    key: str = PERSISTENT_KEY,
+    value: Any = Body(..., embed=True),
+):
+    '''Sets a persistent memory value (any JSON, up to 10 KB).'''
+    size = len(json.dumps(value).encode("utf-8"))
+    if size > MAX_PERSISTENT_VALUE_BYTES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Value is {size} bytes; the limit is {MAX_PERSISTENT_VALUE_BYTES}.",
+        )
+    application.memory_manager.remember_persistently(key, value)
+    logger.info("[MEMORY] Persistent key %s set through the API", key)
+    return {"key": key, "value": value}
+
+
+@app.delete("/memory/persistent/{key}", dependencies=PROTECTED)
+def delete_persistent_memory(key: str = PERSISTENT_KEY):
+    if not application.memory_manager.forget_persistently(key):
+        raise HTTPException(status_code=404, detail="Memory key not found.")
+    logger.info("[MEMORY] Persistent key %s deleted through the API", key)
+    return {"deleted": 1}
 
 # ==========================================
 # MCP ENDPOINTS

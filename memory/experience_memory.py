@@ -5,6 +5,7 @@ import re
 import threading
 from uuid import uuid4
 
+from core.limits import memory_max_age_days
 from core.logger import logger
 from core.storage import atomic_write_json, data_path, quarantine_file
 
@@ -69,11 +70,42 @@ def validate_experience(experience):
     return entry
 
 
+def _older_than(experience, cutoff):
+    try:
+        created = datetime.datetime.fromisoformat(experience.get("created_at", ""))
+    except (TypeError, ValueError):
+        return False  # no usable date: keep it
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=datetime.UTC)
+    return created < cutoff
+
+
+def _matches(experience, filters):
+    for key, value in filters.items():
+        if value is None:
+            continue
+        if key == "goal":
+            if str(value).lower() not in str(experience.get("goal", "")).lower():
+                return False
+        elif experience.get(key) != value:
+            return False
+    return True
+
+
 class ExperienceMemory:
     """
     A class that represents an experience memory storage system.
     """
-    def __init__(self, path=None, max_experiences=DEFAULT_MAX_EXPERIENCES):
+    def __init__(
+        self,
+        path=None,
+        max_experiences=DEFAULT_MAX_EXPERIENCES,
+        max_age_days=None,
+    ):
+        """
+        max_age_days: experiences older than this are dropped on load
+        (default AGENT_MEMORY_MAX_AGE_DAYS; off when unset or 0).
+        """
         self.path = (
             path
             if path is not None
@@ -82,6 +114,7 @@ class ExperienceMemory:
         if max_experiences < 1:
             raise ValueError("max_experiences must be positive")
         self.max_experiences = max_experiences
+        self.max_age_days = max_age_days
         self.experiences = []
         # One change-and-save at a time (the API runs sync routes in a
         # thread pool).
@@ -110,6 +143,7 @@ class ExperienceMemory:
             if not isinstance(data, list):
                 raise TypeError("Experience memory file must contain a JSON list")
             self.experiences = data
+            self._drop_expired()
         except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
             # Keep the unreadable file for inspection and start empty.
             moved_to = quarantine_file(self.path)
@@ -117,6 +151,60 @@ class ExperienceMemory:
                 "[MEMORY] Invalid experience file moved to %s", moved_to
             )
             self.experiences = []
+
+    def _drop_expired(self):
+        """Remove experiences older than the age limit, if one is set."""
+        max_age = (
+            self.max_age_days
+            if self.max_age_days is not None
+            else memory_max_age_days()
+        )
+        if not max_age:
+            return
+        cutoff = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=max_age)
+        kept = [e for e in self.experiences if not _older_than(e, cutoff)]
+        dropped = len(self.experiences) - len(kept)
+        if dropped:
+            self.experiences = kept
+            self.save()
+            logger.info(
+                "[MEMORY] Dropped %d experiences older than %g days", dropped, max_age
+            )
+
+    def find(self, limit=100, offset=0, **filters):
+        """Experiences matching every filter, newest first.
+
+        Filters: goal (text contained, any case), action, source, success,
+        agent, workflow_id. Returns (total matching, the requested page).
+        """
+        with self._lock:
+            matching = [e.copy() for e in reversed(self.experiences) if _matches(e, filters)]
+        return len(matching), matching[offset:offset + limit]
+
+    def delete(self, experience_id):
+        """Delete one experience by id. False if there is none."""
+        with self._lock:
+            for index, experience in enumerate(self.experiences):
+                if experience.get("id") == experience_id:
+                    del self.experiences[index]
+                    self.save()
+                    return True
+        return False
+
+    def delete_where(self, **filters):
+        """Delete every experience matching all filters; returns how many.
+
+        At least one filter is required, so nothing is wiped by mistake.
+        """
+        if not any(value is not None for value in filters.values()):
+            raise ValueError("delete_where needs at least one filter")
+        with self._lock:
+            kept = [e for e in self.experiences if not _matches(e, filters)]
+            deleted = len(self.experiences) - len(kept)
+            if deleted:
+                self.experiences = kept
+                self.save()
+        return deleted
 
     def save(self):
         """

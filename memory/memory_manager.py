@@ -90,6 +90,16 @@ class MemoryManager:
         """
         return self.experience.search(query=query, limit=limit, success=success, action=action)
 
+    def list_experiences(self, limit=100, offset=0, **filters):
+        """(total, page) of experiences matching the filters, newest first."""
+        return self.experience.find(limit=limit, offset=offset, **filters)
+
+    def delete_experience(self, experience_id):
+        return self.experience.delete(experience_id)
+
+    def delete_experiences(self, **filters):
+        return self.experience.delete_where(**filters)
+
     def get_experiences(self):
         """
         Retrieve all experiences from experience memory...

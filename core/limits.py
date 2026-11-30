@@ -14,6 +14,9 @@
                                     a server's max_concurrent_calls overrides it.
     AGENT_MCP_MAX_RESULT_BYTES      Largest MCP tool result accepted (default
                                     5 MB); a server's max_result_bytes overrides it.
+    AGENT_MEMORY_MAX_AGE_DAYS       Experiences older than this are dropped when
+                                    memory loads (default 0 = kept until the
+                                    1,000-entry cap pushes them out).
     AGENT_RAG_MAX_DOCUMENT_BYTES    Largest knowledge document indexed
                                     (default 1 MB); larger files are skipped.
     AGENT_RAG_MAX_DISTANCE          Knowledge chunks farther than this from the
@@ -72,6 +75,11 @@ def mcp_max_concurrent_calls() -> int:
 
 def mcp_max_result_bytes() -> int:
     return int(_positive_number("AGENT_MCP_MAX_RESULT_BYTES", 5 * 1024 * 1024))
+
+
+def memory_max_age_days() -> float | None:
+    value = _positive_number("AGENT_MEMORY_MAX_AGE_DAYS", 0, allow_zero=True)
+    return value or None
 
 
 def rag_max_document_bytes() -> int:
