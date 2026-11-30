@@ -59,7 +59,12 @@ def geminiAI (prompt:str)->str:
     '''
     # The client gets the API key from the environment variable `GEMINI_API_KEY`.
     def call():
-        response = _gemini_client().models.generate_content(
+        # Keep the client in a variable for the whole call: the SDK closes
+        # its HTTP connection when the client object is garbage-collected,
+        # so `_gemini_client().models.generate_content(...)` fails with
+        # "client has been closed" before the request is sent.
+        client = _gemini_client()
+        response = client.models.generate_content(
             model=GEMINI_MODEL, contents=prompt
         )
         return response.text
