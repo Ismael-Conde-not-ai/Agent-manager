@@ -23,7 +23,7 @@ from core.exceptions import (
 from core.limits import rag_sync_on_startup
 from core.process_lock import DataDirLock
 from core.storage import data_path
-from memory.agent_memory import migrate_legacy_memory
+from memory.agent_memory import find_unused_data_files, migrate_legacy_memory
 from core.logger import configure_logging, get_log_file, logger
 from api.security import get_allowed_hosts, require_api_key
 from api.limits import (
@@ -91,6 +91,12 @@ async def lifespan(app: FastAPI):
         logger.warning(
             "[API] Legacy memory migration failed: %s", type(error).__name__,
             exc_info=error,
+        )
+    unused = find_unused_data_files()
+    if unused:
+        logger.warning(
+            "[API] Files in %s that nothing uses (not deleted): %s",
+            data_path(), ", ".join(unused),
         )
 
     # In a worker thread, so the API serves requests meanwhile.

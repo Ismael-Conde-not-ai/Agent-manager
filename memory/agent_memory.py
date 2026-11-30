@@ -10,6 +10,38 @@ from core.storage import atomic_write_json, data_path, load_json_or_quarantine
 
 LEGACY_FILE = "memory.json"
 
+# What belongs directly in the data dir; anything else there is reported.
+_KNOWN_DATA_FILES = {
+    "agent_experience_memory.json",
+    "agent_persistent_memory.json",
+    "document_registry.json",
+    "document_history.json",
+    "knowledge_events.json",
+    "memory.json.migrated",
+    ".agent_manager.lock",
+    ".gitkeep",
+}
+_KNOWN_DATA_FOLDERS = {"agents", "vector_db"}
+
+
+def find_unused_data_files(data_dir=None):
+    """Names in the data dir that no store uses (stale files from older
+    versions or tests). Quarantined *.corrupt-* files are not listed."""
+    root = Path(data_dir) if data_dir is not None else Path(data_path())
+    if not root.is_dir():
+        return []
+    unused = []
+    for entry in sorted(root.iterdir()):
+        name = entry.name
+        if ".corrupt-" in name or (name.startswith(".") and name.endswith(".tmp")):
+            continue
+        if entry.is_dir() and name in _KNOWN_DATA_FOLDERS:
+            continue
+        if entry.is_file() and name in _KNOWN_DATA_FILES:
+            continue
+        unused.append(name)
+    return unused
+
 
 def agent_memory_file(name, data_dir=None):
     """The memory file of the agent called name: <data>/agents/<name>.json.

@@ -28,7 +28,9 @@ class TestContextBuilder(MemoryTestCase):
         })
         self.manager.remember_persistently("preferred_language", "English")
 
-        context = MemoryContextBuilder(self.manager).build("Research RAG architecture")
+        context = MemoryContextBuilder(
+            self.manager, prompt_keys=["preferred_language"]
+        ).build("Research RAG architecture")
 
         self.assertIn("Relevant past experiences:", context)
         self.assertIn("search_knowledge", context)
