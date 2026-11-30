@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -21,12 +22,19 @@ from core.exceptions import (
     PlanningError,
     ValidationError,
 )
-from core.limits import rag_sync_on_startup
+from core.limits import (
+    llm_timeout_seconds,
+    max_input_chars,
+    mcp_timeout_seconds,
+    rag_sync_on_startup,
+    rate_limit_per_minute,
+)
 from core.metrics import metrics
 from core.process_lock import DataDirLock
 from core.storage import data_path
 from memory.agent_memory import find_unused_data_files, migrate_legacy_memory
 from core.logger import configure_logging, get_log_file, logger
+from api.log_reader import read_entries
 from api.observability import observe_requests
 from api.status import build_status
 from api.security import get_allowed_hosts, require_api_key
@@ -65,6 +73,28 @@ def _startup_knowledge_sync():
         "[API] Knowledge sync: %d added, %d updated, %d deleted, "
         "%d repaired, %d skipped",
         *(len(result[key]) for key in ("added", "updated", "deleted", "repaired", "skipped")),
+    )
+
+
+def _log_startup_summary():
+    """One line saying how this process runs (never a secret's value)."""
+    servers = manager.mcp_manager.server_status()
+    logger.info(
+        "[API] Started: data_dir=%s log_file=%s log_format=%s "
+        "mcp_servers=%s rag_sync_on_startup=%s llm_timeout=%gs "
+        "mcp_timeout=%gs max_input_chars=%d rate_limit_per_minute=%d "
+        "api_key=%s gemini_key=%s",
+        data_path(),
+        get_log_file(),
+        os.environ.get("AGENT_LOG_FORMAT", "text") or "text",
+        ",".join(f"{s['name']}:{s['status']}" for s in servers) or "none",
+        rag_sync_on_startup(),
+        llm_timeout_seconds(),
+        mcp_timeout_seconds(),
+        max_input_chars(),
+        rate_limit_per_minute(),
+        "set" if os.environ.get("AGENT_API_KEY") else "missing",
+        "set" if os.environ.get("GEMINI_API_KEY") else "missing",
     )
 
 
@@ -118,6 +148,7 @@ async def lifespan(app: FastAPI):
         await manager.mcp_manager.connect_configured_servers(
             config_loader
         )
+        _log_startup_summary()
 
         yield
 
@@ -297,14 +328,24 @@ def system_metrics ():
     }
 
 @app.get("/system/logs", dependencies=PROTECTED)
-def get_logs():
-    '''Returns last 20 log entries, if not return error log'''
+def get_logs(
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None,
+    request_id: str | None = Query(None, max_length=64),
+    workflow_id: str | None = Query(None, max_length=100),
+    limit: int = Query(20, ge=1, le=500),
+):
+    '''The newest log entries (default 20), oldest first. Filters: a minimum
+    level, a request id or a workflow id. An entry keeps its traceback.'''
     try:
-        with open(get_log_file(), "r", encoding="utf-8") as file:
-            logs = file.readlines()
+        logs = read_entries(
+            get_log_file(),
+            limit=limit,
+            level=level,
+            request_id=request_id,
+            workflow_id=workflow_id,
+        )
+        return {"logs": logs}
 
-        return {"logs":logs[-20:]}
-    
     except FileNotFoundError:
         raise HTTPException(
             status_code=404,

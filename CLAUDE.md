@@ -80,6 +80,24 @@ MCP trust policy: `config/mcp_servers.json` is empty by default. The test server
 
 Memory is inspected and cleaned through protected routes: `GET`/`DELETE /memory/experiences` (filters; deleting needs at least one filter), `DELETE /memory/experiences/{id}` and `GET`/`PUT`/`DELETE /memory/persistent/{key}`. The stores change-and-save under a lock, so the API's thread pool can write safely. They are not safe across processes: the API holds an OS lock on `data/.agent_manager.lock` and warns when another process holds it, so run a single worker. Startup also logs files in `data/` that nothing uses, without deleting them.
 
+**Observability.** All logging goes through `core/logger.py`.
+- Each line reads `<UTC time> LEVEL agent.<module> [req=<id> wf=<id>] message`, and tracebacks are indented under their entry with `  | `. `AGENT_LOG_FORMAT=json` writes JSON lines instead.
+- The formatters escape control characters and cut messages at 2,000 characters. Log user text through `excerpt()` (first 200 characters plus the length) and plans through `plan_summary()`, never whole.
+- uvicorn's error logger writes to the same file.
+- `api/observability.py` is the outermost middleware:
+    - It gives each request an id (a safe client `X-Request-ID`, else a new one) and returns it in the response.
+    - It logs each request once (method, path without the query string, status, duration).
+    - It turns unexpected exceptions into a JSON 500 with an `error_id`; the traceback is logged under that id.
+- The request id and the workflow id live in `core/workflow_context.py` context variables, and a logging filter stamps them on every record.
+- `core/metrics.py` counts and times HTTP requests (by route template), workflows, tool calls and LLM calls. `api/api_client.py` logs each LLM call's model, duration and lengths, never the prompt.
+
+Protected routes:
+- `/system/status` checks every part and reports `degraded` with reasons.
+- `/system/stats` returns the metrics.
+- `/system/logs` returns the newest entries, filterable by `level`, `request_id`, `workflow_id` and `limit`, and reads the file from the end (`api/log_reader.py`).
+
+Startup logs one `[API] Started:` summary line, with no secret values. The public `/system/health` and `/status` are unchanged.
+
 **Persistence** (`core/storage.py`). JSON state files are written with `atomic_write_json`, which writes a temp file and then calls `os.replace`. A memory or knowledge file that can't be read is renamed to `<name>.corrupt-<timestamp>` (`load_json_or_quarantine`) and the store starts empty, so a damaged file never stops startup. On Windows, `os.replace` is retried briefly when another handle has the file open. Default paths are built with `project_path(...)` from the project root, never from the working directory.
 
 **LLM providers** (`api/api_client.py`). The agents use `geminiAI` (google-genai, `GEMINI_API_KEY`). `ollamaAI`/`ollamaEmbed` exist, and the legacy `AIagent` can use them.
