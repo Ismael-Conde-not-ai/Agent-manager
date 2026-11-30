@@ -1,6 +1,8 @@
 """Resource limits, read from the environment with safe defaults.
 
     AGENT_LLM_TIMEOUT_SECONDS       Timeout for one LLM request (default 60).
+    AGENT_LLM_MAX_ATTEMPTS          Tries per LLM call when the provider fails
+                                    temporarily (429, 5xx, timeout); default 3.
     AGENT_MCP_TIMEOUT_SECONDS       Timeout for one MCP tool call (default 30).
     AGENT_MCP_CONNECT_TIMEOUT_SECONDS  Timeout for starting and initialising
                                     an MCP server (default 60); a server's
@@ -51,6 +53,10 @@ def _positive_number(name: str, default: float, *, allow_zero=False) -> float:
 
 def llm_timeout_seconds() -> float:
     return _positive_number("AGENT_LLM_TIMEOUT_SECONDS", 60)
+
+
+def llm_max_attempts() -> int:
+    return max(1, int(_positive_number("AGENT_LLM_MAX_ATTEMPTS", 3)))
 
 
 def mcp_timeout_seconds() -> float:

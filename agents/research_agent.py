@@ -1,4 +1,4 @@
-from api.api_client import geminiAI  #, geminiEmbed, ollamaAI, ollamaEmbed
+from api.api_client import geminiAI, is_transient_llm_error  #, geminiEmbed, ollamaAI, ollamaEmbed
 from core.contracts import ErrorCategory, ResearchResult
 from core.exceptions import InternalAgentError
 from core.prompting import UNTRUSTED_DATA_RULE, untrusted
@@ -73,6 +73,8 @@ class ResearchAgent:
             raise InternalAgentError(
                 "Research model execution failed.",
                 code="research_model_failed",
+                # A provider overload or timeout may pass on another try.
+                retryable=is_transient_llm_error(error),
                 category=ErrorCategory.RESEARCH,
                 cause=error,
             ) from error

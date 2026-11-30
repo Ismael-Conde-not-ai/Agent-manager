@@ -1,6 +1,6 @@
 import json
 
-from api.api_client import geminiAI  #, geminiEmbed, ollamaAI, ollamaEmbed
+from api.api_client import geminiAI, is_transient_llm_error  #, geminiEmbed, ollamaAI, ollamaEmbed
 from core.contracts import Plan
 from core.exceptions import PlanningError
 from core.logger import logger
@@ -89,6 +89,8 @@ class PlannerAgent:
             raise PlanningError(
                 "Plan generation failed.",
                 code="plan_generation_failed",
+                # A provider overload or timeout may pass on another try.
+                retryable=is_transient_llm_error(error),
                 cause=error,
             ) from error
         return self.parse_plan(response)
@@ -157,6 +159,8 @@ class PlannerAgent:
             raise PlanningError(
                 "Plan revision failed.",
                 code="plan_revision_failed",
+                # A provider overload or timeout may pass on another try.
+                retryable=is_transient_llm_error(error),
                 cause=error,
             ) from error
         return self.parse_plan(response)
