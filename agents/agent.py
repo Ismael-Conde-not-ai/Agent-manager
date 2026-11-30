@@ -3,7 +3,7 @@ import json
 
 from api.api_client import geminiAI, ollamaAI
 from core.contracts import Plan
-from core.logger import logger
+from core.logger import logger, plan_summary
 from core.prompting import UNTRUSTED_DATA_RULE, untrusted
 from core.storage import atomic_write_json, load_json_or_quarantine
 from knowledge.knowledge_base import KnowledgeBase
@@ -224,8 +224,8 @@ class AIagent:
         plan_text = ai_function(prompt).strip().lower()
         self.plan = self.parse_plan(plan_text)
         self.plan = self.plan[:5] if self.plan else None
-        logger.info(f"{self.name} generated structured plan: {self.plan}")
-        logger.info(f"{self.name} used context: {context[:100]}")
+        logger.info("%s generated a plan: %s", self.name, plan_summary(self.plan))
+        logger.info("%s used %d characters of context", self.name, len(context))
 
     def parse_plan(self, plan_text):
         """

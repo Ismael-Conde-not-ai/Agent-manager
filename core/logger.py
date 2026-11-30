@@ -10,11 +10,17 @@ Times are UTC; the bracket names the request and workflow the line belongs
 to ("-" outside one). Tracebacks stay with their entry: continuation lines
 start with "  | ". AGENT_LOG_FORMAT=json writes one JSON object per line
 instead.
+
+Messages are made safe before they are written: control characters
+(newlines included) are escaped, so text from a user or a tool can never
+forge a separate log line, and a message longer than MAX_MESSAGE_CHARS is
+cut. Log goals and plans through excerpt() and plan_summary().
 """
 
 import json
 import logging
 import os
+import re
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -33,6 +39,12 @@ QUIET_LOGGERS = ("httpx", "httpx2", "httpcore", "httpcore2", "mcp")
 # access logger is not, because the API logs each request itself, with
 # its duration and request id.
 UVICORN_LOGGERS = ("uvicorn",)
+# Longest message written; longer ones are cut.
+MAX_MESSAGE_CHARS = 2000
+# How much of a goal or other user text a log line shows.
+EXCERPT_CHARS = 200
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+_ESCAPES = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
 logger = logging.getLogger("agent")
 # Silent until an entry point configures logging, so importing modules
@@ -46,6 +58,37 @@ def get_log_file() -> Path:
     """Log path: AGENT_LOG_FILE when set, else logs/agent.log in the project."""
     configured = os.environ.get("AGENT_LOG_FILE")
     return Path(configured) if configured else DEFAULT_LOG_FILE
+
+
+def safe_message(message: str) -> str:
+    """Escape control characters and cap the length of a log message."""
+    message = _CONTROL_CHARACTERS.sub(
+        lambda match: _ESCAPES.get(match.group(), f"\\x{ord(match.group()):02x}"),
+        message,
+    )
+    if len(message) > MAX_MESSAGE_CHARS:
+        cut = len(message) - MAX_MESSAGE_CHARS
+        message = f"{message[:MAX_MESSAGE_CHARS]}... [{cut} more chars]"
+    return message
+
+
+def excerpt(text, limit: int = EXCERPT_CHARS) -> str:
+    """User text for a log line: its start, quoted, and its full length."""
+    text = str(text)
+    shown = text if len(text) <= limit else text[:limit] + "..."
+    return f"{shown!r} ({len(text)} chars)"
+
+
+def plan_summary(plan) -> str:
+    """A plan for a log line: its step count and actions, not its text."""
+    steps = getattr(plan, "steps", plan) or []
+    actions = []
+    for step in steps:
+        action = getattr(step, "action", None)
+        if action is None and isinstance(step, dict):
+            action = step.get("action")
+        actions.append(str(action))
+    return f"{len(actions)} steps: {', '.join(actions)}"
 
 
 def source_name(record: logging.LogRecord) -> str:
@@ -75,7 +118,7 @@ class TextFormatter(logging.Formatter):
     """One readable entry per record; tracebacks indented under it."""
 
     def format(self, record: logging.LogRecord) -> str:
-        message = record.getMessage()
+        message = safe_message(record.getMessage())
         line = (
             f"{_utc_time(record)} {record.levelname} {source_name(record)} "
             f"[req={getattr(record, 'request_id', None) or '-'} "
@@ -101,7 +144,7 @@ class JsonFormatter(logging.Formatter):
             "logger": source_name(record),
             "request_id": getattr(record, "request_id", None),
             "workflow_id": getattr(record, "workflow_id", None),
-            "message": record.getMessage(),
+            "message": safe_message(record.getMessage()),
         }
         if record.exc_info:
             entry["exception"] = self.formatException(record.exc_info)

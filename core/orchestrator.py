@@ -17,7 +17,7 @@ from core.exceptions import (
     PlanningError,
     ValidationError,
 )
-from core.logger import logger
+from core.logger import excerpt, logger, plan_summary
 from core.workflow_context import workflow_scope
 
 
@@ -87,7 +87,7 @@ class Orchestrator:
                 code="invalid_retry_limit",
             )
 
-        logger.info("[ORCHESTRATOR] Starting task: %s", goal)
+        logger.info("[ORCHESTRATOR] Starting task: %s", excerpt(goal))
 
         # Synchronous agents run in worker threads so LLM calls do not
         # block the event loop.
@@ -243,7 +243,7 @@ class Orchestrator:
 
             logger.info(
                 "[ORCHESTRATOR] Plan validated: %s",
-                plan,
+                plan_summary(plan),
             )
 
             # MCP execution is asynchronous.
