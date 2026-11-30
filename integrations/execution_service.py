@@ -8,12 +8,14 @@ from mcp.types import REQUEST_TIMEOUT
 from integrations.argument_validator import MCPArgumentValidator, MCPToolExecutionError
 from integrations.manager import MCPManager
 from core.exceptions import (
+    AgentError,
     MCPCommunicationError,
     ToolExecutionError,
     ValidationError,
 )
 from core.contracts import ErrorCategory, ErrorInfo
 from core.limits import mcp_max_result_bytes
+from core.metrics import metrics
 from tools.registry import ToolRegistry
 
 # Whether repeating a failed MCP call is safe, by error code. A call that
@@ -48,6 +50,28 @@ class ToolExecutionService:
         self.argument_validator = MCPArgumentValidator()
 
     async def execute(
+        self,
+        tool_name: str,
+        agent: Any = None,
+        arguments: dict | None = None,
+    ) -> Any:
+        """Run a tool (see _execute), counting and timing the call."""
+        tool = self.tool_registry.get_tool(tool_name)
+        source = tool.get("type", "unknown") if tool else "unknown"
+        with metrics.timer("tool_calls", tool=tool_name, source=source) as labels:
+            try:
+                result = await self._execute(tool_name, agent, arguments)
+            except AgentError as error:
+                labels["outcome"] = error.code
+                raise
+            if isinstance(result, dict) and result.get("success") is False:
+                error = result.get("error") or {}
+                labels["outcome"] = (
+                    error.get("code", "failed") if isinstance(error, dict) else "failed"
+                )
+            return result
+
+    async def _execute(
         self,
         tool_name: str,
         agent: Any = None,

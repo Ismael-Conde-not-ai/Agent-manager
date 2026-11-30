@@ -18,6 +18,7 @@ from core.exceptions import (
     ValidationError,
 )
 from core.logger import excerpt, logger, plan_summary
+from core.metrics import metrics
 from core.workflow_context import workflow_scope
 
 
@@ -53,8 +54,11 @@ class Orchestrator:
     async def run(self, goal, agent, max_retries=1):
         """Run the workflow under a new workflow id (see WorkflowResult)."""
         workflow_id = uuid4().hex
-        with workflow_scope(workflow_id):
+        with workflow_scope(workflow_id), metrics.timer("workflows") as labels:
             result = await self._run(goal, agent, max_retries)
+            labels["outcome"] = "success" if result.success else "failed"
+            labels["error"] = result.error.code if result.error else "-"
+            labels["attempts"] = len(result.attempts)
         return result.model_copy(update={"workflow_id": workflow_id})
 
     async def _run(self, goal, agent, max_retries=1):

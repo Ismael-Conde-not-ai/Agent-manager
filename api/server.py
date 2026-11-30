@@ -22,6 +22,7 @@ from core.exceptions import (
     ValidationError,
 )
 from core.limits import rag_sync_on_startup
+from core.metrics import metrics
 from core.process_lock import DataDirLock
 from core.storage import data_path
 from memory.agent_memory import find_unused_data_files, migrate_legacy_memory
@@ -271,6 +272,12 @@ def system_health():
 def system_status():
     '''Every part of the system checked: overall ok/degraded with reasons.'''
     return build_status(application, app.state)
+
+@app.get("/system/stats", dependencies=PROTECTED)
+def system_stats():
+    '''Counts and durations (p50/p95/max ms) since the process started:
+    HTTP requests, workflows, LLM calls and tool calls.'''
+    return metrics.snapshot()
 
 @app.get("/system/metrics", dependencies=PROTECTED)
 def system_metrics ():

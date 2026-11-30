@@ -19,6 +19,7 @@ from uuid import uuid4
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from core.metrics import metrics
 from core.workflow_context import request_scope
 
 http_logger = logging.getLogger("agent.http")
@@ -62,6 +63,14 @@ async def observe_requests(request: Request, call_next):
             )
             response = internal_error_response(error_id)
         duration_ms = (time.perf_counter() - start) * 1000
+        route = request.scope.get("route")
+        metrics.observe(
+            "http_requests",
+            duration_ms,
+            method=request.method,
+            route=getattr(route, "path", "unmatched"),
+            status=response.status_code,
+        )
         http_logger.info(
             "%s %s %d %.0fms",
             request.method, request.url.path, response.status_code, duration_ms,
