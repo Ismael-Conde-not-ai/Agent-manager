@@ -66,7 +66,7 @@ class TestWorkflowIds(CapturedLog):
         self.assertTrue(orchestrator_lines)
         for result, goal in ((first, "goal A"), (second, "goal B")):
             own = [line for line in orchestrator_lines if f"wf={result.workflow_id}]" in line]
-            self.assertTrue(any(f"Starting task: {goal}" in line for line in own))
+            self.assertTrue(any(f"Starting task: '{goal}'" in line for line in own))
             self.assertTrue(any("Goal achieved" in line for line in own))
         self.assertTrue(all(" wf=-]" not in line for line in orchestrator_lines))
 
