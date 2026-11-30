@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
@@ -26,6 +27,7 @@ from core.storage import data_path
 from memory.agent_memory import find_unused_data_files, migrate_legacy_memory
 from core.logger import configure_logging, get_log_file, logger
 from api.observability import observe_requests
+from api.status import build_status
 from api.security import get_allowed_hosts, require_api_key
 from api.limits import (
     check_tool_arguments_size,
@@ -73,10 +75,12 @@ async def lifespan(app: FastAPI):
     """
 
     configure_logging()
+    app.state.started_at = time.time()
 
     # Memory and knowledge files are not safe for several processes.
     data_lock = DataDirLock(data_path(".agent_manager.lock"))
-    if not data_lock.acquire():
+    app.state.data_lock_held = data_lock.acquire()
+    if not app.state.data_lock_held:
         logger.warning(
             "[API] Another Agent Manager process is using %s. Memory and "
             "knowledge files can lose writes; run a single worker.",
@@ -262,6 +266,11 @@ def system_health():
             "down": down,
         },
     }
+
+@app.get("/system/status", dependencies=PROTECTED)
+def system_status():
+    '''Every part of the system checked: overall ok/degraded with reasons.'''
+    return build_status(application, app.state)
 
 @app.get("/system/metrics", dependencies=PROTECTED)
 def system_metrics ():
