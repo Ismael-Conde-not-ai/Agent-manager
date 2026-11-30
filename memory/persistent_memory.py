@@ -2,7 +2,7 @@ import json
 import os
 
 from core.logger import logger
-from core.storage import atomic_write_json, project_path, quarantine_file
+from core.storage import atomic_write_json, data_path, quarantine_file
 
 
 class PersistentMemory:
@@ -15,7 +15,11 @@ class PersistentMemory:
         Args:
             path (str): The file path where the memory will be stored.
         """
-        self.path = path if path is not None else project_path("data", "memory.json")
+        # The same file MemoryManager uses (memory.json was the legacy
+        # AIagent file, which this class must never read).
+        self.path = (
+            path if path is not None else data_path("agent_persistent_memory.json")
+        )
         self.memories = {}
 
         self.load()

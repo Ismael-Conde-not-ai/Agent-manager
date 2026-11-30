@@ -1,13 +1,13 @@
 import asyncio
 import json
-from pathlib import Path
 
 from api.api_client import geminiAI, ollamaAI
 from core.contracts import Plan
 from core.logger import logger
 from core.prompting import UNTRUSTED_DATA_RULE, untrusted
-from core.storage import atomic_write_json, data_path
+from core.storage import atomic_write_json, load_json_or_quarantine
 from knowledge.knowledge_base import KnowledgeBase
+from memory.agent_memory import agent_memory_file
 from memory.memory_context_builder import MemoryContextBuilder
 from memory.memory_manager import MemoryManager
 from tools.recharge import recharge
@@ -39,10 +39,10 @@ class AIagent:
         memory_path=None,
     ):
         self.name: str = name
-        # Where long-term memory is saved (default under data/, or
+        # Each agent has its own long-term memory file (under data/, or
         # AGENT_DATA_DIR when set).
         self.memory_path = (
-            memory_path if memory_path is not None else data_path("memory.json")
+            memory_path if memory_path is not None else agent_memory_file(name)
         )
         self.goal: str = goal
         self.energy: int = initial_energy
@@ -305,14 +305,17 @@ class AIagent:
         """
         Loads long term memory from memory.json to memory attribute.
         """
-        memory_path = Path(self.memory_path)
-        try:
-            with memory_path.open("r", encoding="utf-8") as file:
-                data = json.load(file)
-                self.long_term_memory = data.get("long_term", [])
-        except Exception as e:  # noqa: BLE001
-            print("Memory load failed:", e)
-            self.long_term_memory = []
+        data = load_json_or_quarantine(
+            self.memory_path, dict, f"memory of agent {self.name}"
+        )
+        long_term = data.get("long_term", [])
+        if not isinstance(long_term, list):
+            logger.error(
+                "Memory of agent %s has no long_term list; starting empty",
+                self.name,
+            )
+            long_term = []
+        self.long_term_memory = long_term
 
     def save_memory(self):
         """

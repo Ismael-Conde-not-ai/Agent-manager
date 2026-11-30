@@ -1,5 +1,4 @@
-from core.storage import atomic_write_json, project_path
-from knowledge.bookkeeping import load_json_or_quarantine
+from core.storage import atomic_write_json, load_json_or_quarantine, project_path
 from datetime import datetime
 
 

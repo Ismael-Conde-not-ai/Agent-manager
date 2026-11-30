@@ -5,7 +5,7 @@ import re
 from uuid import uuid4
 
 from core.logger import logger
-from core.storage import atomic_write_json, project_path, quarantine_file
+from core.storage import atomic_write_json, data_path, quarantine_file
 
 # Oldest experiences are dropped beyond this many entries.
 DEFAULT_MAX_EXPERIENCES = 1000
@@ -19,7 +19,7 @@ class ExperienceMemory:
         self.path = (
             path
             if path is not None
-            else project_path("data", "experience_memory.json")
+            else data_path("agent_experience_memory.json")
         )
         if max_experiences < 1:
             raise ValueError("max_experiences must be positive")

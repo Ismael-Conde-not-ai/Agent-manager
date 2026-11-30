@@ -20,6 +20,7 @@ from core.exceptions import (
     ValidationError,
 )
 from core.limits import rag_sync_on_startup
+from memory.agent_memory import migrate_legacy_memory
 from core.logger import configure_logging, get_log_file, logger
 from api.security import get_allowed_hosts, require_api_key
 from api.limits import (
@@ -68,6 +69,17 @@ async def lifespan(app: FastAPI):
     """
 
     configure_logging()
+
+    # One-time move of the legacy shared data/memory.json (Phase 5).
+    try:
+        migrate_legacy_memory(
+            load_agent_config()["name"], application.memory_manager.persistent
+        )
+    except Exception as error:  # noqa: BLE001
+        logger.warning(
+            "[API] Legacy memory migration failed: %s", type(error).__name__,
+            exc_info=error,
+        )
 
     # In a worker thread, so the API serves requests meanwhile.
     startup_sync = (

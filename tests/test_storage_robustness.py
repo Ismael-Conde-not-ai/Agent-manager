@@ -107,16 +107,21 @@ class TestProjectRelativeDefaults(StorageTestCase):
     def test_defaults_do_not_depend_on_working_directory(self):
         original = os.getcwd()
         os.chdir(self.dir)
+        # The defaults, as when AGENT_DATA_DIR is not set.
+        environment = {k: v for k, v in os.environ.items() if k != "AGENT_DATA_DIR"}
         try:
             with patch("memory.persistent_memory.PersistentMemory.load"), patch(
                 "knowledge.document_registry.DocumentRegistry.load"
-            ):
+            ), patch.dict(os.environ, environment, clear=True):
                 persistent = PersistentMemory()
                 registry = DocumentRegistry()
         finally:
             os.chdir(original)
 
-        self.assertEqual(Path(persistent.path), PROJECT_ROOT / "data" / "memory.json")
+        # Not memory.json: that was the legacy AIagent file.
+        self.assertEqual(
+            Path(persistent.path), PROJECT_ROOT / "data" / "agent_persistent_memory.json"
+        )
         self.assertEqual(
             Path(registry.path), PROJECT_ROOT / "data" / "document_registry.json"
         )
