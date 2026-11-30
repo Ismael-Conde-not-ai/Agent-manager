@@ -26,6 +26,7 @@ python -m unittest tests.test_orchestrator.TestOrchestrator.test_missing_agent -
 ```
 
 Test notes:
+- `tests/test_smoke_real_api.py` runs the real API under uvicorn against real Gemini and the example MCP servers (temp data, its own API key). It is skipped unless `AGENT_SMOKE_REAL=1`. Run it before every merge (`AGENT_SMOKE_REAL=1 python -m unittest tests.test_smoke_real_api -v`): the unit tests mock the LLM client, and a Phase 6 bug that broke every real Gemini call passed all of them.
 - `tests/test_planner_real_gemini.py` calls the real Gemini API and needs `GEMINI_API_KEY` (loaded from `.env`). Run it explicitly as a script.
 - `tests/mcp_test_server.py` (stdio) and `tests/mcp_http_test_server.py` / `tests/mcp_http_server_fixture.py` (streamable HTTP, dynamic ports) are MCP test servers that the tests start themselves. They are not test cases.
 - Tests must isolate their data in temp dirs. For example, build `MemoryManager(persistent=PersistentMemory(path=...), experience=ExperienceMemory(path=...))`, or `MemoryManager(data_dir=...)` (or subclass `MemoryTestCase` from `tests/memory_test_support.py`), `AIagent(..., memory_path=...)`, and `KnowledgeBase(folder=..., data_dir=...)` (or subclass `KnowledgeTestCase` from `tests/knowledge_test_support.py`). Defaults write to real files under `data/`, and tests must not modify those. Even opening Chroma rewrites its sqlite file, so `VectorStore` opens it lazily on first use.
