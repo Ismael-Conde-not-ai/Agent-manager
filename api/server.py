@@ -25,6 +25,7 @@ from core.process_lock import DataDirLock
 from core.storage import data_path
 from memory.agent_memory import find_unused_data_files, migrate_legacy_memory
 from core.logger import configure_logging, get_log_file, logger
+from api.observability import observe_requests
 from api.security import get_allowed_hosts, require_api_key
 from api.limits import (
     check_tool_arguments_size,
@@ -137,6 +138,9 @@ app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=get_allowed_hosts(),
 )
+# Added last, so it is outermost: it logs every request, including ones
+# the host check rejects, and turns unexpected errors into a JSON 500.
+app.middleware("http")(observe_requests)
 
 PROTECTED = [Depends(require_api_key)]
 # Routes that call an LLM, embed text or run tools.

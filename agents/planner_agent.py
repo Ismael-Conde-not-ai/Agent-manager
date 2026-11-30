@@ -3,6 +3,7 @@ import json
 from api.api_client import geminiAI  #, geminiEmbed, ollamaAI, ollamaEmbed
 from core.contracts import Plan
 from core.exceptions import PlanningError
+from core.logger import logger
 from core.prompting import UNTRUSTED_DATA_RULE, untrusted
 from memory.memory_context_builder import MemoryContextBuilder
 from memory.memory_manager import MemoryManager
@@ -174,7 +175,7 @@ class PlannerAgent:
         try:
             plan = json.loads(plan_text)
         except json.JSONDecodeError as error:
-            print("Plan parsing failed:", error)
+            logger.warning("Plan parsing failed: %s", error)
             return None
         return Plan.from_legacy(plan)
 

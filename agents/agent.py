@@ -224,7 +224,6 @@ class AIagent:
         plan_text = ai_function(prompt).strip().lower()
         self.plan = self.parse_plan(plan_text)
         self.plan = self.plan[:5] if self.plan else None
-        print(f"{self.name} generated structured plan: {self.plan}")
         logger.info(f"{self.name} generated structured plan: {self.plan}")
         logger.info(f"{self.name} used context: {context[:100]}")
 
