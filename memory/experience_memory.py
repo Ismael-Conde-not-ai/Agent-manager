@@ -2,6 +2,7 @@ import datetime
 import json
 import os
 import re
+import threading
 from uuid import uuid4
 
 from core.logger import logger
@@ -82,6 +83,9 @@ class ExperienceMemory:
             raise ValueError("max_experiences must be positive")
         self.max_experiences = max_experiences
         self.experiences = []
+        # One change-and-save at a time (the API runs sync routes in a
+        # thread pool).
+        self._lock = threading.RLock()
 
         self.load()
 
@@ -118,7 +122,8 @@ class ExperienceMemory:
         """
         Saves the current experiences to the specified file path.
         """
-        atomic_write_json(self.path, self.experiences)
+        with self._lock:
+            atomic_write_json(self.path, list(self.experiences))
 
     def record(self, experience):
         """
@@ -128,17 +133,19 @@ class ExperienceMemory:
         entry = validate_experience(experience)
         entry["id"] = str(uuid4())
         entry["created_at"] = datetime.datetime.now(datetime.UTC).isoformat()
-        self.experiences.append(entry)
-        if len(self.experiences) > self.max_experiences:
-            del self.experiences[: len(self.experiences) - self.max_experiences]
-        self.save()
+        with self._lock:
+            self.experiences.append(entry)
+            if len(self.experiences) > self.max_experiences:
+                del self.experiences[: len(self.experiences) - self.max_experiences]
+            self.save()
         return entry
     
     def get_all(self):
         """
         Retrieves all recorded experiences.
         """
-        return [experience.copy() for experience in self.experiences]
+        with self._lock:
+            return [experience.copy() for experience in self.experiences]
 
     
     def search(self, query="", limit=5, success=None, action=None):
@@ -167,8 +174,10 @@ class ExperienceMemory:
 
         query_terms = tokenize(query)
         matches = []
+        with self._lock:
+            snapshot = list(self.experiences)
 
-        for index, experience in enumerate(self.experiences):
+        for index, experience in enumerate(snapshot):
             if success is not None and experience.get("success") != success:
                 continue
 

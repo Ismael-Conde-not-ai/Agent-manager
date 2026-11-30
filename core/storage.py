@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -46,7 +47,7 @@ def atomic_write_json(path, data, *, indent=4, ensure_ascii=False) -> None:
             json.dump(data, file, indent=indent, ensure_ascii=ensure_ascii)
             file.flush()
             os.fsync(file.fileno())
-        os.replace(temp_name, path)
+        _replace(temp_name, path)
     except BaseException:
         try:
             os.unlink(temp_name)
@@ -81,6 +82,23 @@ def load_json_or_quarantine(path, expected_type, label):
     target = quarantine_file(path)
     logger.error("%s was damaged (%s); moved to %s", label, reason, target.name)
     return expected_type()
+
+
+# Windows refuses to replace a file another handle has open (a reader, an
+# antivirus scan); such a lock lasts milliseconds, so retry briefly.
+_REPLACE_ATTEMPTS = 5
+_REPLACE_DELAY_SECONDS = 0.05
+
+
+def _replace(source, target):
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(_REPLACE_DELAY_SECONDS * (attempt + 1))
 
 
 def quarantine_file(path) -> Path:

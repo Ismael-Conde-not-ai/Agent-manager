@@ -20,6 +20,8 @@ from core.exceptions import (
     ValidationError,
 )
 from core.limits import rag_sync_on_startup
+from core.process_lock import DataDirLock
+from core.storage import data_path
 from memory.agent_memory import migrate_legacy_memory
 from core.logger import configure_logging, get_log_file, logger
 from api.security import get_allowed_hosts, require_api_key
@@ -70,6 +72,15 @@ async def lifespan(app: FastAPI):
 
     configure_logging()
 
+    # Memory and knowledge files are not safe for several processes.
+    data_lock = DataDirLock(data_path(".agent_manager.lock"))
+    if not data_lock.acquire():
+        logger.warning(
+            "[API] Another Agent Manager process is using %s. Memory and "
+            "knowledge files can lose writes; run a single worker.",
+            data_path(),
+        )
+
     # One-time move of the legacy shared data/memory.json (Phase 5).
     try:
         migrate_legacy_memory(
@@ -111,6 +122,7 @@ async def lifespan(app: FastAPI):
             await asyncio.wait(
                 {startup_sync}, timeout=STARTUP_SYNC_SHUTDOWN_WAIT_SECONDS
             )
+        data_lock.release()
 
 
 app = FastAPI(lifespan=lifespan)

@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 
 from core.logger import logger
 from core.storage import atomic_write_json, data_path, quarantine_file
@@ -21,6 +22,9 @@ class PersistentMemory:
             path if path is not None else data_path("agent_persistent_memory.json")
         )
         self.memories = {}
+        # One change-and-save at a time (the API runs sync routes in a
+        # thread pool).
+        self._lock = threading.RLock()
 
         self.load()
 
@@ -52,7 +56,8 @@ class PersistentMemory:
         """
         Saves the current memory to the specified file path.
         """
-        atomic_write_json(self.path, self.memories)
+        with self._lock:
+            atomic_write_json(self.path, dict(self.memories))
 
     def remember(self, key, value):
         """
@@ -61,8 +66,9 @@ class PersistentMemory:
         if not isinstance(key, str) or not key.strip():
             raise ValueError("Memory key must be a non-empty string")
 
-        self.memories[key] = value
-        self.save()
+        with self._lock:
+            self.memories[key] = value
+            self.save()
 
         
     def recall(self, key):
@@ -77,18 +83,20 @@ class PersistentMemory:
         Removes a key-value pair from the memory.
         Returns True if the key exists and is removed, False otherwise.
         """
-        if key not in self.memories:
-            return False
+        with self._lock:
+            if key not in self.memories:
+                return False
 
-        del self.memories[key]
-        self.save()
-        return True
+            del self.memories[key]
+            self.save()
+            return True
 
     def get_all(self):
         """
         Returns a copy of all key-value pairs in the memory.
         """
-        return self.memories.copy()
+        with self._lock:
+            return self.memories.copy()
 
     def contains(self, key):
         """
