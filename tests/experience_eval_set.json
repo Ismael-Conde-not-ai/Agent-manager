@@ -1,0 +1,28 @@
+{
+    "experiences": [
+        {"id": "e1", "age_days": 2, "goal": "Summarize AI planning documents", "action": "search_knowledge", "success": true, "result": "Found planning documents", "lesson": "Search the knowledge base before writing"},
+        {"id": "e2", "age_days": 3, "goal": "Summarize AI planning documents", "action": "work", "success": false, "result": "Summary had unsupported claims", "error": "Research was skipped", "lesson": "Run search_knowledge before work"},
+        {"id": "e3", "age_days": 1, "goal": "Summarize AI planning documents", "action": "search_knowledge", "success": true, "result": "Found planning documents", "lesson": "Search the knowledge base before writing"},
+        {"id": "e4", "age_days": 5, "goal": "Fix a file loading error in a Python script", "action": "work", "success": false, "result": "The path was wrong", "error": "FileNotFoundError", "lesson": "Verify file paths before opening files"},
+        {"id": "e5", "age_days": 60, "goal": "Get the forecast from the weather server", "action": "weather.forecast", "success": false, "result": "Server unavailable", "error": "MCP server weather is not connected"},
+        {"id": "e6", "age_days": 10, "goal": "Weather forecast", "action": "weather.forecast", "success": true, "result": "Forecast received"},
+        {"id": "e7", "age_days": 4, "goal": "Write a report about RAG retrieval", "action": "search_knowledge", "success": true, "result": "Retrieved RAG notes"},
+        {"id": "e8", "age_days": 8, "goal": "Rest when energy is low", "action": "rest", "success": true, "result": "Energy restored"},
+        {"id": "e9", "age_days": 6, "goal": "Recharge before long tasks", "action": "recharge", "success": true, "result": "Energy full"},
+        {"id": "e10", "age_days": 7, "goal": "Translate a document to Spanish", "action": "work", "success": true, "result": "Translation done"}
+    ],
+    "related": [
+        {"goal": "Summarize the AI planning documents", "relevant": ["e1", "e2", "e3"]},
+        {"goal": "Get the weather forecast from the server", "relevant": ["e6"]},
+        {"goal": "Python script fails loading a file", "relevant": ["e4"]},
+        {"goal": "Write a RAG retrieval report", "relevant": ["e7"]},
+        {"goal": "Energy is low, rest", "relevant": ["e8"]},
+        {"goal": "Recharge before a long task", "relevant": ["e9"]},
+        {"goal": "Translate a document into Spanish", "relevant": ["e10"]}
+    ],
+    "unrelated": [
+        "Bake a chocolate cake",
+        "Plan a hiking trip in Colorado",
+        "Who won the world cup"
+    ]
+}

@@ -13,6 +13,12 @@ from core.storage import atomic_write_json, data_path, quarantine_file
 DEFAULT_MAX_EXPERIENCES = 1000
 # Longest result, error or lesson stored; longer text is cut.
 MAX_FIELD_CHARS = 500
+# A failure older than this counts half when ranking: the cause (a server
+# that was down, a bug since fixed) has likely changed.
+STALE_FAILURE_DAYS = 30
+STALE_FAILURE_WEIGHT = 0.5
+# Fields that make two experiences the same for search results.
+_CONTENT_FIELDS = ("goal", "action", "success", "result", "error", "lesson")
 
 # The fields an experience may have, and the longest goal/action/id kept.
 _TEXT_FIELDS = ("result", "error", "lesson")
@@ -239,9 +245,16 @@ class ExperienceMemory:
     def search(self, query="", limit=5, success=None, action=None):
         """
         Searches for experiences that match the given query.
+
+        Ranked by the share of query words found; failures older than
+        STALE_FAILURE_DAYS count half; ties go to the newest. Identical
+        experiences are returned once (the newest).
         """
         if limit < 1:
             return []
+        stale_before = datetime.datetime.now(datetime.UTC) - datetime.timedelta(
+            days=STALE_FAILURE_DAYS
+        )
 
         stopwords = {
             "a", "an", "the", "about", "and", "or", "of",
@@ -295,6 +308,9 @@ class ExperienceMemory:
             else:
                 score = 0
 
+            if experience.get("success") is False and _older_than(experience, stale_before):
+                score *= STALE_FAILURE_WEIGHT
+
             matches.append({
                 "experience": experience,
                 "score": score,
@@ -306,10 +322,17 @@ class ExperienceMemory:
             reverse=True
         )
 
-        return [
-            item["experience"].copy()
-            for item in matches[:limit]
-        ]
+        results = []
+        seen = set()
+        for item in matches:
+            content = tuple(str(item["experience"].get(f)) for f in _CONTENT_FIELDS)
+            if content in seen:
+                continue
+            seen.add(content)
+            results.append(item["experience"].copy())
+            if len(results) == limit:
+                break
+        return results
 
     
 
