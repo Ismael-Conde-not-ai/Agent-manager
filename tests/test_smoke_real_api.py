@@ -95,9 +95,12 @@ class TestRealApi(unittest.TestCase):
         except urllib.error.HTTPError as error:
             return error.code, json.loads(error.fp.read() or b"null")
 
-    def llm_outcomes(self):
+    def llm_counts(self):
+        """(attempt outcomes, retries by error type) from /system/stats."""
         stats = self.call("GET", "/system/stats")[1]["metrics"]
-        return {entry["labels"]["outcome"]: entry["count"] for entry in stats.get("llm_calls", [])}
+        outcomes = {e["labels"]["outcome"]: e["count"] for e in stats.get("llm_calls", [])}
+        retries = {e["labels"]["error"]: e["count"] for e in stats.get("llm_retries", [])}
+        return outcomes, retries
 
     def test_1_startup(self):
         status = self.call("GET", "/system/status")[1]
@@ -122,6 +125,7 @@ class TestRealApi(unittest.TestCase):
         )
 
         self.assertIn(code, (200, 502), body)
+        self.assertTrue(body["workflow_id"], body)
         self.assertGreaterEqual(len(body["attempts"]), 1, body)
         for attempt in body["attempts"]:
             self.assertIsNotNone(attempt["plan"], attempt)
@@ -133,10 +137,14 @@ class TestRealApi(unittest.TestCase):
         self.assertEqual((code, body["result"]), (200, "5"), body)
 
     def test_5_every_llm_call_succeeded(self):
-        outcomes = self.llm_outcomes()
+        # llm_calls counts every attempt; an attempt that failed with a
+        # temporary error and was retried also appears in llm_retries.
+        # Every failed attempt must have been retried (none was final).
+        outcomes, retries = self.llm_counts()
+        failed = {o.removeprefix("error:"): n for o, n in outcomes.items() if o != "ok"}
 
         self.assertGreaterEqual(outcomes.get("ok", 0), 3, outcomes)
-        self.assertEqual(set(outcomes) - {"ok"}, set(), outcomes)
+        self.assertEqual(failed, retries, f"attempts {outcomes}, retries {retries}")
 
 
 if __name__ == "__main__":

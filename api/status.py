@@ -10,6 +10,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from api.api_client import RECENT_LLM_CALLS, recent_llm_failure
 from core.storage import data_path
 
 
@@ -82,9 +83,18 @@ def build_status(application, state, data_dir=None):
         reasons.append("Another process is using the data dir")
 
     llm_configured = bool(os.environ.get("GEMINI_API_KEY", "").strip())
-    checks["llm"] = {"provider": "gemini", "api_key_configured": llm_configured}
+    failing = recent_llm_failure()
+    checks["llm"] = {
+        "provider": "gemini",
+        "api_key_configured": llm_configured,
+        "recent_calls_failing": failing is not None,
+    }
     if not llm_configured:
         reasons.append("GEMINI_API_KEY is not set; research, planning and evaluation will fail")
+    if failing:
+        reasons.append(
+            f"The last {RECENT_LLM_CALLS} LLM calls all failed (last error: {failing})"
+        )
 
     started = getattr(state, "started_at", None)
     return {

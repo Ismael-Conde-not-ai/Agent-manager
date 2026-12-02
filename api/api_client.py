@@ -1,3 +1,5 @@
+from collections import deque
+
 from google import genai  # noqa: I001
 from google.genai import errors as genai_errors
 from google.genai import types
@@ -18,6 +20,21 @@ local_model = 'gemma4:e2b' # Local model to use for inference
 GEMINI_MODEL = "gemini-3-flash-preview"
 
 llm_logger = logging.getLogger("agent.llm")
+
+
+# Final outcome ("ok" or the error type) of the most recent LLM calls,
+# newest last; /system/status reports degraded when all of them failed.
+RECENT_LLM_CALLS = 5
+_recent_outcomes = deque(maxlen=RECENT_LLM_CALLS)
+
+
+def recent_llm_failure():
+    """The last error type if each of the last RECENT_LLM_CALLS calls
+    failed, else None (also None until that many calls were made)."""
+    outcomes = list(_recent_outcomes)
+    if len(outcomes) == RECENT_LLM_CALLS and "ok" not in outcomes:
+        return outcomes[-1]
+    return None
 
 
 # Seconds to wait before the 2nd, 3rd... attempt (plus up to 25% jitter).
@@ -62,6 +79,7 @@ def _llm_call(provider, model, prompt, call):
                 ", retrying" if retry else "",
             )
             if not retry:
+                _recent_outcomes.append(type(error).__name__)
                 raise
             metrics.observe(
                 "llm_retries", 0, provider=provider, model=model,
@@ -69,6 +87,7 @@ def _llm_call(provider, model, prompt, call):
             )
             delay = LLM_RETRY_DELAYS[min(attempt - 1, len(LLM_RETRY_DELAYS) - 1)]
             time.sleep(delay * (1 + random.random() / 4))
+    _recent_outcomes.append("ok")
     llm_logger.info(
         "LLM call %s %s ok in %.0fms (prompt %d chars, reply %d chars)",
         provider, model, (time.perf_counter() - start) * 1000,
