@@ -331,4 +331,9 @@ class WorkflowResult(ContractModel):
                 if self.error is not None
                 else None
             ),
+            # Added in Phase 7 (traceability); the fields above are unchanged.
+            "workflow_id": self.workflow_id,
+            "research_sources": (
+                list(self.research.sources) if self.research is not None else []
+            ),
         }
