@@ -100,7 +100,7 @@ class TestRoutes(unittest.TestCase):
         self.assertTrue(body["checks"]["data_dir"]["lock_held"])
         self.assertIsInstance(body["uptime_seconds"], int)
         self.assertEqual(
-            set(body["checks"]), {"mcp", "knowledge", "memory", "data_dir", "llm"}
+            set(body["checks"]), {"mcp", "knowledge", "memory", "data_dir", "llm", "settings", "workflows"}
         )
 
     def test_status_route_needs_the_api_key(self):

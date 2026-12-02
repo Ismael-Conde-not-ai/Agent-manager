@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from uuid import uuid4
 
 from core.contracts import (
@@ -13,10 +14,13 @@ from core.contracts import (
 )
 from core.exceptions import (
     AgentError,
+    ExecutionError,
     InternalAgentError,
     PlanningError,
     ValidationError,
+    WorkflowBusyError,
 )
+from core.limits import max_concurrent_workflows, workflow_timeout_seconds
 from core.logger import excerpt, logger, plan_summary
 from core.metrics import metrics
 from core.workflow_context import workflow_scope
@@ -50,16 +54,80 @@ class Orchestrator:
                 evaluator_agent or composed_agents.get("EvaluatorAgent")
             ),
         }
+        # Workflows running now; checked against AGENT_MAX_CONCURRENT_WORKFLOWS.
+        self._active = 0
+        self._active_lock = threading.Lock()
+
+    @property
+    def active_workflows(self):
+        return self._active
 
     async def run(self, goal, agent, max_retries=1):
-        """Run the workflow under a new workflow id (see WorkflowResult)."""
-        workflow_id = uuid4().hex
-        with workflow_scope(workflow_id), metrics.timer("workflows") as labels:
-            result = await self._run(goal, agent, max_retries)
-            labels["outcome"] = "success" if result.success else "failed"
-            labels["error"] = result.error.code if result.error else "-"
-            labels["attempts"] = len(result.attempts)
-        return result.model_copy(update={"workflow_id": workflow_id})
+        """Run the workflow under a new workflow id (see WorkflowResult).
+
+        Raises WorkflowBusyError when AGENT_MAX_CONCURRENT_WORKFLOWS
+        workflows are already running. A workflow that runs longer than
+        AGENT_WORKFLOW_TIMEOUT_SECONDS is stopped and returned as failed
+        with workflow_timeout. An LLM call already running in a worker
+        thread finishes in the background; its result is discarded.
+        """
+        self._enter()
+        try:
+            workflow_id = uuid4().hex
+            with (
+                workflow_scope(workflow_id),
+                metrics.timer("workflows") as labels,
+            ):
+                result = await self._run_with_timeout(goal, agent, max_retries)
+                labels["outcome"] = "success" if result.success else "failed"
+                labels["error"] = result.error.code if result.error else "-"
+                labels["attempts"] = len(result.attempts)
+            return result.model_copy(update={"workflow_id": workflow_id})
+        finally:
+            self._leave()
+
+    def _enter(self):
+        limit = max_concurrent_workflows()
+        with self._active_lock:
+            if limit is not None and self._active >= limit:
+                logger.warning(
+                    "[ORCHESTRATOR] Busy: %d workflows running (limit %d)",
+                    self._active,
+                    limit,
+                )
+                raise WorkflowBusyError(
+                    "Too many workflows are running. Try again later.",
+                    details={"limit": limit},
+                )
+            self._active += 1
+
+    def _leave(self):
+        with self._active_lock:
+            self._active -= 1
+
+    async def _run_with_timeout(self, goal, agent, max_retries):
+        timeout = workflow_timeout_seconds()
+        if timeout is None:
+            return await self._run(goal, agent, max_retries)
+        deadline = asyncio.timeout(timeout)
+        try:
+            async with deadline:
+                return await self._run(goal, agent, max_retries)
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            error = ExecutionError(
+                f"The workflow did not finish within {timeout:g} seconds.",
+                code="workflow_timeout",
+                details={"timeout_seconds": timeout},
+                retryable=False,
+            )
+            logger.warning(
+                "[ORCHESTRATOR] Workflow stopped after %gs: %s",
+                timeout,
+                excerpt(goal),
+            )
+            return self._failed_workflow(goal, error)
 
     async def _run(self, goal, agent, max_retries=1):
         agents = self.agents

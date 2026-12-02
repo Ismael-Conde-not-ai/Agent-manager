@@ -11,6 +11,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from api.api_client import RECENT_LLM_CALLS, recent_llm_failure
+from core.limits import (
+    invalid_settings,
+    max_body_bytes,
+    max_concurrent_workflows,
+    workflow_timeout_seconds,
+)
 from core.storage import data_path
 
 
@@ -27,7 +33,8 @@ def quarantined_files(data_dir=None):
 
 
 def build_status(application, state, data_dir=None):
-    """Status of MCP, knowledge, memory, the data dir and the LLM.
+    """Status of MCP, knowledge, memory, the data dir, the LLM, settings
+    and workflows.
 
     state: the API's app.state; the lifespan records started_at and
     whether this process holds the data-dir lock (data_lock_held).
@@ -95,6 +102,22 @@ def build_status(application, state, data_dir=None):
         reasons.append(
             f"The last {RECENT_LLM_CALLS} LLM calls all failed (last error: {failing})"
         )
+
+    invalid = invalid_settings()
+    checks["settings"] = {"invalid": invalid}
+    if invalid:
+        reasons.append(
+            "Invalid settings ignored, defaults used: "
+            + ", ".join(problem["name"] for problem in invalid)
+        )
+
+    orchestrator = application.orchestrator
+    checks["workflows"] = {
+        "running": orchestrator.active_workflows,
+        "max_concurrent": max_concurrent_workflows(),
+        "timeout_seconds": workflow_timeout_seconds(),
+        "max_body_bytes": max_body_bytes(),
+    }
 
     started = getattr(state, "started_at", None)
     return {
