@@ -1,0 +1,41 @@
+# Unit tests on every push and pull request. Linux, no real keys: the tests
+# replace Gemini with fakes. The real-API smoke test stays a manual step
+# before each merge (see README), so the Gemini key never reaches GitHub.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      # The knowledge tests embed text with Chroma's default model, which is
+      # downloaded on first use.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/chroma
+          key: chroma-models-v1
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
