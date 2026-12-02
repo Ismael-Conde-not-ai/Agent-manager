@@ -1,4 +1,5 @@
 
+import sys
 import unittest
 
 from integrations.transport_factory import MCPTransportFactory
@@ -19,7 +20,8 @@ class TestMCPTransportFactory(unittest.TestCase):
         transport = MCPTransportFactory.create(config)
 
         self.assertIsInstance(transport, StdioTransport)
-        self.assertEqual(transport.server.command, "python")
+        # A bare "python" runs the API's own interpreter (P10).
+        self.assertEqual(transport.server.command, sys.executable)
         self.assertEqual(transport.server.args, ["server.py"])
         self.assertEqual(transport.server.cwd, "project")
 
@@ -36,7 +38,19 @@ class TestMCPTransportFactory(unittest.TestCase):
         transport = MCPTransportFactory.create(config)
 
         self.assertIsInstance(transport, StdioTransport)
-        self.assertEqual(transport.server.command, "python")
+        self.assertEqual(transport.server.command, sys.executable)
+
+    def test_bare_python_names_resolve_to_this_interpreter(self):
+        for command in ("python", "python3", "Python.exe", " python3.exe "):
+            with self.subTest(command=command):
+                transport = StdioTransport(command=command)
+                self.assertEqual(transport.server.command, sys.executable)
+
+    def test_other_commands_are_kept_as_written(self):
+        for command in ("node", "/usr/bin/python3", r"C:\Python311\python.exe", "python3.11", "uvx"):
+            with self.subTest(command=command):
+                transport = StdioTransport(command=command)
+                self.assertEqual(transport.server.command, command)
 
     def test_create_http_transport(self):
         config = {
