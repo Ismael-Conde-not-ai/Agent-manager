@@ -7,8 +7,10 @@ from collections import defaultdict, deque
 from typing import Annotated, Any
 
 from fastapi import HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 
 from core.limits import (
+    max_body_bytes,
     max_input_chars,
     max_tool_argument_bytes,
     rate_limit_per_minute,
@@ -88,3 +90,80 @@ def check_tool_arguments_size(arguments: dict[str, Any]) -> None:
             status_code=413,
             detail=f"Tool arguments must be at most {limit} bytes.",
         )
+
+
+class BodyTooLarge(HTTPException):
+    def __init__(self, limit: int):
+        super().__init__(
+            status_code=413,
+            detail=f"Request body must be at most {limit} bytes.",
+        )
+
+
+class BodySizeLimitMiddleware:
+    """Refuse request bodies over AGENT_MAX_BODY_BYTES with 413.
+
+    A declared Content-Length over the limit is refused before the body is
+    read. A body without one (chunked) is counted as it arrives; the read
+    that crosses the limit raises BodyTooLarge, which FastAPI turns into
+    the 413 response.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        limit = max_body_bytes() if scope["type"] == "http" else None
+        if limit is None:
+            await self.app(scope, receive, send)
+            return
+
+        declared = _content_length(scope)
+        if declared is not None and declared > limit:
+            await _reject(scope, receive, send, limit)
+            return
+
+        received = 0
+        started = False
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise BodyTooLarge(limit)
+            return message
+
+        async def tracked_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except BodyTooLarge:
+            # Raised outside a FastAPI route (which would have answered it).
+            if started:
+                raise
+            await _reject(scope, receive, send, limit)
+
+
+def _content_length(scope) -> int | None:
+    for name, value in scope.get("headers", []):
+        if name == b"content-length":
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
+
+
+async def _reject(scope, receive, send, limit):
+    response = JSONResponse(
+        status_code=413,
+        content={"detail": f"Request body must be at most {limit} bytes."},
+        headers={"Connection": "close"},
+    )
+    await response(scope, receive, send)

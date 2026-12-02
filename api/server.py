@@ -23,11 +23,15 @@ from core.exceptions import (
     ValidationError,
 )
 from core.limits import (
+    invalid_settings,
     llm_timeout_seconds,
+    max_body_bytes,
+    max_concurrent_workflows,
     max_input_chars,
     mcp_timeout_seconds,
     rag_sync_on_startup,
     rate_limit_per_minute,
+    workflow_timeout_seconds,
 )
 from core.metrics import metrics
 from core.process_lock import DataDirLock
@@ -39,6 +43,7 @@ from api.observability import observe_requests
 from api.status import build_status
 from api.security import get_allowed_hosts, require_api_key
 from api.limits import (
+    BodySizeLimitMiddleware,
     check_tool_arguments_size,
     goal_param,
     query_param,
@@ -76,6 +81,18 @@ def _startup_knowledge_sync():
     )
 
 
+def _log_invalid_settings():
+    """Warn about each AGENT_* value that was ignored (a typo, say)."""
+    for problem in invalid_settings():
+        logger.warning(
+            "[API] Invalid setting %s=%r (%s); using the default %s",
+            problem["name"],
+            problem["value"],
+            problem["reason"],
+            problem["default_used"],
+        )
+
+
 def _log_startup_summary():
     """One line saying how this process runs (never a secret's value)."""
     servers = manager.mcp_manager.server_status()
@@ -83,7 +100,8 @@ def _log_startup_summary():
         "[API] Started: data_dir=%s log_file=%s log_format=%s "
         "mcp_servers=%s rag_sync_on_startup=%s llm_timeout=%gs "
         "mcp_timeout=%gs max_input_chars=%d rate_limit_per_minute=%d "
-        "api_key=%s gemini_key=%s",
+        "workflow_timeout=%s max_concurrent_workflows=%s max_body_bytes=%s "
+        "invalid_settings=%d api_key=%s gemini_key=%s",
         data_path(),
         get_log_file(),
         os.environ.get("AGENT_LOG_FORMAT", "text") or "text",
@@ -93,6 +111,10 @@ def _log_startup_summary():
         mcp_timeout_seconds(),
         max_input_chars(),
         rate_limit_per_minute(),
+        f"{workflow_timeout_seconds():g}s" if workflow_timeout_seconds() else "off",
+        max_concurrent_workflows() or "off",
+        max_body_bytes() or "off",
+        len(invalid_settings()),
         "set" if os.environ.get("AGENT_API_KEY") else "missing",
         "set" if os.environ.get("GEMINI_API_KEY") else "missing",
     )
@@ -107,6 +129,7 @@ async def lifespan(app: FastAPI):
 
     configure_logging()
     app.state.started_at = time.time()
+    _log_invalid_settings()
 
     # Memory and knowledge files are not safe for several processes.
     data_lock = DataDirLock(data_path(".agent_manager.lock"))
@@ -170,6 +193,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+# Inside the host check: a request for an unknown host is refused before
+# its body size matters.
+app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=get_allowed_hosts(),
@@ -184,6 +210,10 @@ EXPENSIVE = [Depends(require_api_key), Depends(rate_limit)]
 
 
 def _error_status(error: AgentError) -> int:
+    if error.code == "workflow_busy":
+        return 503
+    if error.code == "workflow_timeout":
+        return 504
     if isinstance(error, ValidationError):
         return 422
     if error.category.value == "planning":
@@ -209,13 +239,12 @@ async def handle_agent_error(request: Request, error: AgentError):
         str(error),
         exc_info=error,
     )
-    message = (
-        str(error)
-        if error.category.value != "internal"
-        else "Internal server error."
-    )
+    status_code = _error_status(error)
+    message = str(error) if status_code != 500 else "Internal server error."
+    headers = {"Retry-After": "5"} if status_code == 503 else None
     return JSONResponse(
-        status_code=_error_status(error),
+        status_code=status_code,
+        headers=headers,
         content={
             "error": {
                 "code": error.code,

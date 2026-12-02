@@ -79,3 +79,11 @@ class EvaluationError(RuntimeError, AgentError):
 class InternalAgentError(RuntimeError, AgentError):
     category = ErrorCategory.INTERNAL
     default_code = "internal_agent_error"
+
+
+class WorkflowBusyError(RuntimeError, AgentError):
+    """Too many workflows are running; the API answers 503."""
+
+    category = ErrorCategory.INTERNAL
+    default_code = "workflow_busy"
+    default_retryable = True
