@@ -12,6 +12,25 @@ class AgentError(Exception):
     default_code = "agent_error"
     default_retryable = False
 
+    def __init_subclass__(cls, **kwargs):
+        """Keep AgentError's keyword arguments in mixed subclasses.
+
+        Subclasses such as ValidationError(ValueError, AgentError) put a
+        built-in error first. On Python 3.11 ValueError and RuntimeError
+        define their own __init__, which would run instead of ours and
+        refuse code=/details= with "takes no keyword arguments". When the
+        __init__ a subclass would get comes from outside AgentError, it gets
+        the nearest AgentError one instead.
+        """
+        super().__init_subclass__(**kwargs)
+        owner = next(base for base in cls.__mro__ if "__init__" in base.__dict__)
+        if not issubclass(owner, AgentError):
+            cls.__init__ = next(
+                base.__dict__["__init__"]
+                for base in cls.__mro__
+                if issubclass(base, AgentError) and "__init__" in base.__dict__
+            )
+
     def __init__(
         self,
         message: str,
